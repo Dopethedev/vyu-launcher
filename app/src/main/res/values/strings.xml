@@ -1,0 +1,66 @@
+<resources>
+    <string name="app_name">Vyu</string>
+    <string name="unavailable">App unavailable</string>
+    <style name="BaseTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#132654</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+    <style name="AppTheme" parent="BaseTheme"/>
+    <string name="save_failed">Could not save layout. Check free space.</string>
+    <string name="read_failed">Vyu could not read your layout. The original is preserved. Changes use a separate recovery layout.</string>
+    <string name="search">Search</string>
+    <string name="library">App Library</string>
+    <string name="other">Other</string>
+    <string name="no_results">No apps found</string>
+    <string name="try_again">Check the spelling or try a shorter name.</string>
+    <string name="clear">Clear</string>
+    <string name="cancel">Cancel</string>
+    <string name="customize">Customize</string>
+    <string name="done">Done</string>
+    <string name="edit">Edit Home Screen</string>
+    <string name="remove">Remove from Home Screen</string>
+    <string name="info">App info</string>
+    <string name="add">Add to Home</string>
+    <string name="added">On Home Screen</string>
+    <string name="settings">Vyu Settings</string>
+    <string name="undo">Undo</string>
+    <string name="folder">Folder</string>
+    <string name="rename">Folder name</string>
+    <string name="move">Move</string>
+    <string name="move_to">Move to</string>
+    <string name="previous">Previous page</string>
+    <string name="next">Next page</string>
+    <string name="group">Make folder</string>
+    <string name="dock">Dock</string>
+    <string name="page">Page %1$d</string>
+    <string name="slot">Empty slot %1$d</string>
+    <string name="default_style">Default</string>
+    <string name="dark">Dark</string>
+    <string name="tinted">Tinted</string>
+    <string name="hue">Tint hue</string>
+    <string name="large">Large icons</string>
+    <string name="labels">With labels</string>
+    <string name="themes">Themes</string>
+    <string name="volt">Volt</string>
+    <string name="orbit">Orbit</string>
+    <string name="styles">Icons</string>
+    <string name="wall_only">Wallpaper only</string>
+    <string name="tide">Tide</string>
+    <string name="dawn">Dawn</string>
+    <string name="photo">Choose a photo</string>
+    <string name="photo_error">Could not open this photo</string>
+    <string name="opacity">Glass opacity</string>
+    <string name="amount">%1$d%%</string>
+    <string name="reduce">Reduce Glass</string>
+    <string name="time">Clock and date</string>
+    <string name="home">Set as Home</string>
+    <string name="is_home">Vyu is your Home app</string>
+    <string name="change">Change default Home app</string>
+    <string name="restore">To switch back, open Home app in system settings and choose your previous launcher, such as One UI Home on Samsung.</string>
+    <string name="privacy">Your layout and photos stay on this device. Uninstalling Vyu removes its saved layout.</string>
+    <string name="more">More options</string>
+    <string name="new_page">New page</string>
+    <string name="drag_hint">Drop to swap · Hold to group</string>
+    <string name="group_hint">Release to group</string>
+    <string name="cancel_drag">Release to cancel</string>
+</resources>

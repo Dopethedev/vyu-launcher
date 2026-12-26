@@ -1,0 +1,79 @@
+plugins {
+    id 'com.android.application' version '9.2.1'
+    id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
+}
+android {
+    namespace 'dev.vyu.launcher'
+    compileSdk 37
+    buildToolsVersion '37.0.0'
+    defaultConfig {
+        applicationId 'dev.vyu.launcher'
+        minSdk 26
+        targetSdk 37
+        versionCode 11
+        versionName '1.9.1'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+    }
+    buildFeatures { compose true }
+    // Only supply credentials in the release environment. An ordinary build
+    // produces an unsigned release and never falls back to a test certificate.
+    signingConfigs {
+        if (System.getenv('VYU_RELEASE_STORE')) {
+            production {
+                storeFile file(System.getenv('VYU_RELEASE_STORE'))
+                storePassword System.getenv('VYU_STORE_PASSWORD')
+                keyAlias System.getenv('VYU_KEY_ALIAS')
+                keyPassword System.getenv('VYU_KEY_PASSWORD')
+            }
+        }
+    }
+    buildTypes {
+        debug { versionNameSuffix '-test' }
+        capture {
+            signingConfig signingConfigs.debug
+            versionNameSuffix '-capture'
+            matchingFallbacks = ['release']
+        }
+        release {
+            if (signingConfigs.findByName('production') != null)
+                signingConfig signingConfigs.production
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        // For local installation, use the same test signer as the existing
+        // Home app without enabling either debugger or shell profiling.
+        preview {
+            initWith release
+            versionNameSuffix '-test'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+        benchmark {
+            initWith release
+            versionNameSuffix '-test'
+            signingConfig signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    sourceSets {
+        release.manifest.srcFile("src/preview/AndroidManifest.xml")
+        benchmark.baselineProfiles.srcDir("src/release/baselineProfiles")
+        preview.baselineProfiles.srcDir("src/release/baselineProfiles")
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2026.05.01')
+    implementation 'androidx.exifinterface:exifinterface:1.4.2'
+    implementation 'androidx.activity:activity-compose:1.12.4'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.10.0'
+    testImplementation 'junit:junit:4.13.2'
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+}

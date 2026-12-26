@@ -1,0 +1,13 @@
+<resources>
+    <string name="heroes">Heroes</string>
+    <string name="moods">Moods</string>
+    <string name="classics">Classics</string>
+    <string name="batman">Batman</string>
+    <string name="spider_man">Spider-Man</string>
+    <string name="iron_man">Iron Man</string>
+    <string name="glacier">Glacier</string>
+    <string name="bloom">Bloom</string>
+    <string name="dusk">Dusk</string>
+    <string name="preview_theme">Preview</string>
+    <string name="back_to_themes">Back to themes</string>
+</resources>

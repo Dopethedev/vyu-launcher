@@ -1,0 +1,507 @@
+package dev.vyu.launcher
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.SubcomposeLayoutState
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import kotlinx.coroutines.*
+
+@Composable
+fun Pill(id:Int,act:()->Unit) {
+    Box(Modifier.heightIn(min=48.dp).clickable { act() },contentAlignment=Alignment.Center) {
+        Glass(radius=24.dp,dense=true) {
+            Text(stringResource(id),Modifier.padding(horizontal=14.dp,vertical=9.dp),fontWeight=FontWeight.Medium,
+                fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+fun Panels() {
+    val ui=LocalSession.current
+    val active=ui.panel.takeUnless { it==Panel.None || it==Panel.Search }
+    var retained by remember { mutableStateOf<Panel?>(null) }
+    val entry=remember { Animatable(0f) }
+    LaunchedEffect(active) {
+        if(active!=null) {
+            retained=active
+            if(active==Panel.Customize && entry.value==0f) withFrameNanos { }
+            entry.animateTo(1f,Design.panel)
+        } else if(retained!=null) {
+            entry.animateTo(0f,tween(150,easing=FastOutLinearInEasing))
+            retained=null
+        }
+    }
+    val panel=active ?: retained
+    if(panel!=null && panel!=Panel.Customize) {
+        BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+            PanelContent(ui,panel,entry,maxHeight)
+        }
+    } else if(ui.editing || panel==Panel.Customize) {
+        CustomizeHost(ui,entry,panel==Panel.Customize)
+    }
+}
+
+// Prepare the controls in small frame slices while the edit toolbar rests.
+// Precomposed slots are never placed, so they cannot intercept taps or appear
+// in accessibility until Customize is actually open.
+@Composable
+private fun CustomizeHost(ui:Session,entry:Animatable<Float,AnimationVector1D>,visible:Boolean) {
+    val slots=remember { SubcomposeLayoutState() }
+    // One warm-up per visit to edit mode. A round trip through the library
+    // reuses the slot. After Cancel let the old picker and draft be disposed.
+    var prepared by remember { mutableStateOf(false) }
+    val available by remember(ui) { derivedStateOf {
+        ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
+            ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
+    } }
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+        val height=maxHeight
+        val bounds=constraints
+        val content:@Composable ()->Unit={ PanelContent(ui,Panel.Customize,entry,height) }
+        LaunchedEffect(available,visible,bounds) {
+            if(visible) prepared=true
+            if(!available || prepared) return@LaunchedEffect
+            delay(620)
+            val work=slots.createPausedPrecomposition(Panel.Customize,content)
+            var applied=false
+            try {
+                while(!work.isComplete) {
+                    withFrameNanos { }
+                    // Cooperatively yield across expensive initial composition.
+                    val start=System.nanoTime()
+                    work.resume { System.nanoTime()-start>=2_000_000L }
+                }
+                val slot=work.apply()
+                applied=true
+                prepared=true
+                withFrameNanos { }
+                if(available && !visible && slot.placeablesCount>0) slot.premeasure(0,bounds)
+            } finally {
+                if(!applied) work.cancel()
+            }
+        }
+        SubcomposeLayout(slots,Modifier.fillMaxSize()) { limits ->
+            val sheet=if(visible) subcompose(Panel.Customize,content).single().measure(limits) else null
+            layout(limits.maxWidth,limits.maxHeight) { sheet?.place(0,0) }
+        }
+    }
+}
+
+@Composable
+private fun PanelContent(ui:Session,panel:Panel,entry:Animatable<Float,AnimationVector1D>,height:Dp) {
+    val active=ui.panel.takeUnless { it==Panel.None || it==Panel.Search }
+    val customize=panel==Panel.Customize
+    val menu=panel==Panel.Menu
+    val preview=customize && ui.themePreview
+    val systemBars=WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    // Keep the sheet mounted. This preserves its scroll position, selected
+    // collection, checkbox and pending private photo throughout the preview.
+    val tucked=animateFloatAsState(if(preview) 1f else 0f,Design.panel,label="tuck sheet")
+    val access=if(active==null) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+    var anchor by remember { mutableStateOf(Offset.Zero) }
+    val placement=if(customize) Modifier.onGloballyPositioned {
+        anchor=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
+    } else Modifier
+    Box(Modifier.fillMaxSize().then(access).then(placement),contentAlignment=if(customize) Alignment.BottomCenter else Alignment.Center) {
+        if(!preview) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { ui.back() })
+        val sheetAccess=if(preview) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+        Glass(sheetAccess.graphicsLayer {
+            val p=entry.value
+            val fold=tucked.value.coerceIn(0f,1f)
+            if(customize) {
+                // Slide the opaque sheet as a unit. Blending it through an
+                // extra full-panel texture also repainted the rim each frame.
+                // The sheet is laid out inside system bars. Move its top edge
+                // and shadow past the navigation inset during full preview.
+                val bottom=systemBars.getBottom(this)
+                translationY=(1f-p+fold)*(size.height+bottom+Design.shadow.toPx())
+                if(fold>=1f || p<=0f) alpha=0f
+            } else {
+                alpha=p.coerceIn(0f,1f)
+                scaleX=1f-(1f-p)*.10f
+                scaleY=scaleX
+                translationY=(1f-p)*12.dp.toPx()
+            }
+        }.padding(horizontal=if(menu)32.dp else 14.dp,vertical=10.dp)
+            .widthIn(max=if(menu)312.dp else 460.dp).fillMaxWidth()
+            .heightIn(max=height*if(customize).65f else .94f)
+            .then(if(customize) Modifier.onSizeChanged { ui.sheetSize=it } else Modifier),
+            34.dp,true,sheetAnchor=if(customize) ({ anchor }) else null) {
+            if (panel==Panel.Settings) SettingsPanel()
+            else if (panel==Panel.Organize) OrganizePanel()
+            else if (customize) Customize() else Column(
+                Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
+                verticalArrangement=Arrangement.spacedBy(5.dp)) {
+                when(panel) {
+                    Panel.Menu -> Menu()
+                    Panel.Move -> MovePanel()
+                    else -> Unit
+                }
+            }
+        }
+        if(preview) {
+            val back=stringResource(R.string.back_to_themes)
+            Box(Modifier.matchParentSize().semantics { contentDescription=back }
+                .clickable(interactionSource=null,indication=null,role=Role.Button) { ui.back() })
+        } else if(active==null) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { })
+    }
+}
+
+@Composable
+private fun Line(id:Int,selected:Boolean=false,danger:Boolean=false,onClick:()->Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(if(selected).24f else .065f))
+        .clickable(onClick=onClick).heightIn(min=50.dp).padding(horizontal=14.dp,vertical=9.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Text(stringResource(id),Modifier.weight(1f),color=if(danger)Color(0xffffb8b8) else Color.White,fontSize=15.sp)
+        if(selected) Text("✓",fontWeight=FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun Menu() {
+    val ui=LocalSession.current
+    val id=ui.menuId
+    val tile=ui.home[ui.home.find(id)]
+    val app=LocalInventory.current[id]
+    val onHome=tile!=null
+    val title=app?.label ?: tile?.title?.takeIf { it.isNotBlank() } ?:
+        stringResource(if (id==CLOCK)R.string.time else R.string.unavailable)
+    Row(Modifier.padding(bottom=10.dp,start=4.dp),verticalAlignment=Alignment.CenterVertically) {
+        Face(if(tile?.id==id) tile else Tile(id),46.dp)
+        Text(title,Modifier.padding(start=12.dp),fontWeight=FontWeight.SemiBold,fontSize=18.sp)
+    }
+    if(onHome) {
+        Line(R.string.edit) {
+            ui.leaveOverlays(); ui.editing=true
+            ui.go(((ui.home.find(id)-DOCK)/ui.capacity).coerceAtLeast(0))
+        }
+        Line(R.string.move) { ui.panel=Panel.Move }
+    } else if(app!=null) Line(R.string.add) {
+        ui.change(ui.home.add(id))
+        ui.back()
+        ui.model.message(R.string.added)
+    }
+    if(app!=null) Line(R.string.info) {
+        ui.back()
+        runCatching { ui.model.apps.launcher.startAppDetailsActivity(app.component,ui.model.apps.user,null,null) }
+            .onFailure { ui.model.message(R.string.unavailable) }
+    }
+    Line(R.string.settings) { ui.panel=Panel.Settings }
+    if(onHome) Line(R.string.remove,danger=true) {
+        ui.change(ui.home.remove(id))
+        ui.back()
+    }
+}
+
+@Composable
+private fun MovePanel() {
+    val ui=LocalSession.current
+    var page by remember { mutableIntStateOf(ui.pager.currentPage.coerceAtMost(ui.pages-1)) }
+    var group by remember { mutableStateOf(false) }
+    Text(stringResource(R.string.move_to),fontSize=24.sp,fontWeight=FontWeight.SemiBold)
+    if(ui.menuId!=CLOCK && ui.home[ui.home.find(ui.menuId)]?.let { it.id!=ui.menuId || !it.folder }==true)
+        Line(R.string.group,group) { group=!group }
+    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
+        TextButton(enabled=page>0,onClick={page--}) { Text("‹",Modifier.semantics {
+            contentDescription=ui.activity.getString(R.string.previous)
+        },fontSize=26.sp) }
+        Text(if(page==ui.pages)stringResource(R.string.new_page) else stringResource(R.string.page,page+1))
+        TextButton(enabled=page<ui.pages,onClick={page++}) { Text("›",Modifier.semantics {
+            contentDescription=ui.activity.getString(R.string.next)
+        },fontSize=26.sp) }
+    }
+    repeat(ui.capacity/ui.columns+1) { row ->
+        val dock=row==ui.capacity/ui.columns
+        if(dock) Text(stringResource(R.string.dock),fontWeight=FontWeight.Medium)
+        Row(Modifier.fillMaxWidth()) {
+            repeat(if(dock) DOCK else ui.columns) { x ->
+                val i=if(dock)x else DOCK+page*ui.capacity+row*ui.columns+x
+                val tile=ui.home[i]
+                val name=tile?.let { LocalInventory.current[it.id]?.label ?: it.title }
+                    ?: stringResource(R.string.slot,i+1)
+                Box(Modifier.weight(1f).height(56.dp).padding(3.dp).clip(RoundedCornerShape(13.dp))
+                    .background(Color.White.copy(.12f)).semantics { contentDescription=name }.clickable {
+                        ui.change(ui.home.move(ui.menuId,i,group,ui.activity.getString(R.string.folder)))
+                        ui.leaveOverlays()
+                        ui.scope.launch { withFrameNanos { }; ui.go(if(dock)0 else page) }
+                    },contentAlignment=Alignment.Center) {
+                    if(tile!=null) Face(tile,42.dp) else Text("+",color=Color.White.copy(.6f))
+                }
+            }
+        }
+    }
+    Line(R.string.cancel) { ui.back() }
+}
+
+@Composable
+private fun ThemeStrip(look:Look,update:(Look)->Unit) {
+    val palette=LocalPalette.current
+    var wallpaperOnly by remember { mutableStateOf(false) }
+    var group by remember {
+        mutableStateOf(Preset.entries.firstOrNull { it.wall == look.wall }?.group ?: ThemeGroup.Heroes)
+    }
+    val cards=remember(group) { Preset.entries.filter { it.group==group } }
+    val images=rememberThemeThumbnails(cards)
+    FlowRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,
+        itemVerticalAlignment=Alignment.CenterVertically) {
+        Text(stringResource(R.string.themes),Modifier.semantics { heading() },
+            fontWeight=FontWeight.SemiBold,fontSize=17.sp)
+        Row(Modifier.clip(RoundedCornerShape(14.dp)).toggleable(wallpaperOnly,role=Role.Checkbox) {
+            wallpaperOnly=it
+        }.heightIn(min=48.dp).padding(horizontal=4.dp),
+            horizontalArrangement=Arrangement.spacedBy(7.dp),verticalAlignment=Alignment.CenterVertically) {
+            Text(stringResource(R.string.wall_only),fontSize=13.sp,color=Color.White.copy(.85f))
+            Box(Modifier.size(17.dp).background(if(wallpaperOnly) palette.accent else Color.Transparent,RoundedCornerShape(5.dp))
+                .border(1.4.dp,if(wallpaperOnly) palette.accent else Color.White.copy(.62f),RoundedCornerShape(5.dp)),
+                contentAlignment=Alignment.Center) {
+                if(wallpaperOnly) Tick(Color.Black)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().selectableGroup().clip(RoundedCornerShape(18.dp))
+        .background(Color.Black.copy(.2f)).padding(horizontal=3.dp)) {
+        ThemeGroup.entries.forEach { section ->
+            val active=section==group
+            val fill=animateColorAsState(if (active) Color.White.copy(.2f) else Color.Transparent,
+                tween(140),label="collection")
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                .selectable(active,role=Role.Tab) { group=section }
+                .heightIn(min=48.dp).padding(vertical=4.dp),contentAlignment=Alignment.Center) {
+                Box(Modifier.matchParentSize().drawBehind { drawRoundRect(fill.value,cornerRadius=CornerRadius(15.dp.toPx())) })
+                Text(stringResource(section.label),Modifier.padding(horizontal=3.dp,vertical=6.dp),
+                    maxLines=1,autoSize=TextAutoSize.StepBased(9.sp,14.sp),
+                    fontWeight=if(active) FontWeight.SemiBold else FontWeight.Medium,
+                    color=Color.White.copy(if(active)1f else .78f),textAlign=TextAlign.Center)
+            }
+        }
+    }
+    Row(Modifier.fillMaxWidth().padding(top=6.dp).selectableGroup(),
+        horizontalArrangement=Arrangement.spacedBy(9.dp)) {
+        cards.forEach { preset ->
+            val chosen=if(wallpaperOnly) look.wall==preset.wall else preset.matches(look)
+            val shape=RoundedCornerShape(17.dp)
+            Column(Modifier.weight(1f).clip(shape).selectable(chosen,role=Role.RadioButton) {
+                update(if(wallpaperOnly) look.copy(wall=preset.wall) else preset.applyTo(look))
+            },horizontalAlignment=Alignment.CenterHorizontally) {
+                Box(Modifier.fillMaxWidth().heightIn(max=160.dp).aspectRatio(2f/3f)
+                    .clip(shape).background(preset.shade)
+                    .border(if(chosen) 2.dp else .8.dp,if(chosen) preset.accent else Color.White.copy(.25f),shape)) {
+                    images[preset]?.let { Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) }
+                    if(chosen) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(20.dp)
+                        .background(preset.accent,CircleShape),contentAlignment=Alignment.Center) { Tick(Color.Black) }
+                }
+                val name=stringResource(preset.label)
+                // Allow wrapping at word boundaries for large accessibility text.
+                val lines=if ('-' in name || ' ' in name) 2 else 1
+                Text(name,Modifier.padding(top=6.dp,bottom=2.dp),
+                    autoSize=TextAutoSize.StepBased(9.sp,13.sp),maxLines=lines,lineHeight=16.sp,
+                    fontWeight=if(chosen) FontWeight.Bold else FontWeight.Medium,
+                    color=if(chosen) preset.accent else Color.White,textAlign=TextAlign.Center)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tick(color:Color) {
+    Canvas(Modifier.size(12.dp)) {
+        val w=size.width
+        val joint=Offset(w*.4f,w*.74f)
+        drawLine(color,Offset(.13f*w,.47f*w),joint,.16f*w,StrokeCap.Round)
+        drawLine(color,joint,Offset(w*.88f,w*.24f),.16f*w,StrokeCap.Round)
+    }
+}
+
+@Composable
+private fun Customize() {
+    val ui=LocalSession.current
+    var previous by remember { mutableStateOf(ui.home.look) }
+    val look=ui.draft ?: previous
+    if(ui.draft!=null) SideEffect { previous=look }
+    val scope=rememberCoroutineScope()
+    var pending by remember { mutableStateOf<Job?>(null) }
+    val drafts = remember { mutableSetOf<String>() }
+    DisposableEffect(ui) {
+        onDispose { drafts.forEach(ui.model::discardDraft) }
+    }
+    LaunchedEffect(look.wall) {
+        for (old in drafts.toList()) if (old != look.wall) {
+            ui.model.discardDraft(old)
+            drafts.remove(old)
+        }
+    }
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri:Uri? ->
+        if(uri!=null && ui.draft!=null) {
+            pending?.cancel()
+            pending=scope.launch {
+                val path=importPhoto(ui.activity,uri)
+                val current=ui.draft
+                when {
+                    path == null -> ui.model.message(R.string.photo_error)
+                    current == null || ui.panel != Panel.Customize -> ui.model.discardDraft(path)
+                    else -> {
+                        drafts.add(path)
+                        ui.draft=current.copy(wall=path)
+                    }
+                }
+                pending=null
+            }
+        }
+    }
+    val accent=LocalPalette.current.accent
+    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+    Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
+        Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) {
+                TextButton(onClick={ pending?.cancel(); ui.back() },contentPadding=PaddingValues(horizontal=4.dp)) {
+                    Text(stringResource(R.string.cancel),color=Color.White,maxLines=1,
+                        autoSize=TextAutoSize.StepBased(9.sp,14.sp))
+                }
+            }
+            Box(Modifier.weight(if(largeText)1.2f else 1.5f),contentAlignment=Alignment.Center) {
+                Row(Modifier.clip(CircleShape).clickable(role=Role.Button) { ui.themePreview=true }
+                    .heightIn(min=48.dp).padding(vertical=5.dp)
+                    .background(Color.White.copy(.13f),CircleShape).padding(horizontal=10.dp,vertical=7.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
+                    if (!largeText) Canvas(Modifier.size(18.dp,14.dp)) {
+                        val w=size.width
+                        val h=size.height
+                        val eye=Path().apply {
+                            moveTo(.04f*w,h/2)
+                            cubicTo(.28f*w,-.19f*h,.72f*w,-.19f*h,.96f*w,h/2)
+                            cubicTo(.72f*w,1.19f*h,.28f*w,1.19f*h,.04f*w,h/2)
+                            close()
+                        }
+                        drawPath(eye,Color.White,style=androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
+                        drawCircle(Color.White,.18f*h)
+                    }
+                    Text(stringResource(R.string.preview_theme),fontWeight=FontWeight.SemiBold,
+                        autoSize=TextAutoSize.StepBased(9.sp,14.sp),maxLines=1,textAlign=TextAlign.Center)
+                }
+            }
+            Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
+                TextButton(enabled=pending==null,onClick={ ui.change(ui.home.copy(look=look)); ui.back() },
+                    colors=ButtonDefaults.textButtonColors(contentColor=accent),
+                    contentPadding=PaddingValues(horizontal=6.dp)) {
+                    if(pending==null) Text(stringResource(R.string.done),fontWeight=FontWeight.Bold,
+                        autoSize=TextAutoSize.StepBased(9.sp,14.sp),maxLines=1)
+                    else CircularProgressIndicator(Modifier.size(18.dp),color=accent,strokeWidth=2.dp)
+                }
+            }
+        }
+        // Keep the scroll position in the standard placement layer. Stretch
+        // overscroll rendered a screen-sized texture even at the two stops.
+        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState(),overscrollEffect=null)
+            .padding(bottom=5.dp),
+            verticalArrangement=Arrangement.spacedBy(5.dp)) {
+            ThemeStrip(look) {
+                pending?.cancel()
+                pending=null
+                ui.draft=it
+            }
+            IconOptions(look)
+            Line(R.string.photo,look.wall.startsWith("sky-")) {
+                if (pending==null) runCatching {
+                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                }.onFailure { ui.model.message(R.string.photo_error) }
+            }
+            Text(stringResource(R.string.private_import),Modifier.padding(horizontal=8.dp,vertical=3.dp),
+                fontSize=12.sp,lineHeight=16.sp,color=Color.White.copy(.82f))
+            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                Box(Modifier.weight(1f)) { Line(R.string.reduce,look.reduced) { ui.draft=look.copy(reduced=!look.reduced) } }
+                Box(Modifier.weight(1f)) { Line(R.string.settings) {
+                    ui.draft=null
+                    ui.panel=Panel.Settings
+                } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IconOptions(look: Look) {
+    val ui=LocalSession.current
+    Text(stringResource(R.string.styles),Modifier.padding(top=8.dp,bottom=4.dp),fontWeight=FontWeight.SemiBold,fontSize=17.sp)
+    val preview=LocalInventory.current.values.firstOrNull()
+    Row(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+        val labels=listOf(R.string.default_style,R.string.dark,R.string.clear,R.string.tinted)
+        Finish.entries.forEachIndexed { index,style ->
+            val active=look.style==style
+            val bg=animateColorAsState(Color.White.copy(if(active).22f else .04f),label="selection")
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(17.dp)).drawBehind { drawRect(bg.value) }
+                .selectable(active,role=Role.RadioButton) { ui.draft=look.copy(style=style) }.padding(vertical=10.dp),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                ArtworkIcon(preview,41.dp,look.copy(style=style))
+                Spacer(Modifier.height(5.dp))
+                Text(stringResource(labels[index]),textAlign=TextAlign.Center,
+                    autoSize=TextAutoSize.StepBased(9.sp,12.sp),maxLines=1,
+                    color=if(active) LocalPalette.current.accent else Color.White,
+                    fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
+            }
+        }
+    }
+    if(look.style==Finish.Tinted) GlassSlider(look.hue,360,stringResource(R.string.hue),rainbow=true) {
+        ui.draft=look.copy(hue=it)
+    }
+    Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+        Box(Modifier.weight(1f)) { Line(R.string.labels,!look.large) { ui.draft=look.copy(large=false) } }
+        Box(Modifier.weight(1f)) { Line(R.string.large,look.large) { ui.draft=look.copy(large=true) } }
+    }
+    val opacity=stringResource(R.string.opacity)
+    Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
+        verticalAlignment=Alignment.CenterVertically) {
+        Text(opacity,Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Medium)
+        Text(stringResource(R.string.amount,look.opacity),fontSize=14.sp,color=LocalPalette.current.accent)
+    }
+    GlassSlider(look.opacity,100,opacity,enabled=!look.reduced) { ui.draft=look.copy(opacity=it) }
+}
+
+// Keep Material's adjustable semantics, keyboard and RTL handling, with a custom track and thumb.
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun GlassSlider(value:Int, max:Int, label:String, enabled:Boolean=true,
+                        rainbow:Boolean=false, change:(Int)->Unit) {
+    val accent=LocalPalette.current.accent
+    val tones=remember { (0..6).map { Color.hsv(it*60f,.78f,1f) } }
+    Slider(value.toFloat(),{ change(it.toInt()) },Modifier.semantics { contentDescription=label }
+        .alpha(if(enabled)1f else .42f),enabled=enabled,valueRange=0f..max.toFloat(),
+        thumb={
+            Box(Modifier.size(32.dp,27.dp).shadow(4.dp,CircleShape)
+                .background(if(rainbow) Color.hsv(value.toFloat(),.66f,1f) else Color.White,CircleShape)
+                .border(2.dp,Color.White,CircleShape))
+        },track={
+            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
+                if(rainbow) drawRect(Brush.horizontalGradient(tones)) else {
+                    drawRect(Color.White.copy(.22f))
+                    drawRect(accent,size=Size(size.width*value/max,size.height))
+                }
+            }
+        })
+}

@@ -1,0 +1,22 @@
+<resources>
+    <string name="wifi">Wi-Fi</string>
+    <string name="battery">Battery</string>
+    <string name="wifi_connected">Connected</string>
+    <string name="wifi_limited">Limited access</string>
+    <string name="wifi_inactive">Disconnected</string>
+    <string name="status_unknown">Unavailable</string>
+    <string name="battery_charging">Charging</string>
+    <string name="battery_full">Fully charged</string>
+    <string name="battery_plugged">Plugged in</string>
+    <string name="battery_discharge">On battery</string>
+    <string name="battery_summary">%1$s · %2$s</string>
+    <string name="status_summary">Wi-Fi %1$s. Battery %2$s.</string>
+    <string name="show_status">Show status on Home</string>
+    <string name="charging_animation">Charging animation</string>
+    <string name="appearance">Appearance</string>
+    <string name="home_options">Home Screen</string>
+    <string name="device_controls">System settings</string>
+    <string name="status_hint">When hidden, long-press an app to open Vyu Settings.</string>
+    <string name="settings_error">Couldn’t open system settings</string>
+    <string name="open_android">Android Settings</string>
+</resources>

@@ -1,0 +1,5 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@color/vyu_lime" />
+    <foreground android:drawable="@drawable/vyu_foreground" />
+    <monochrome android:drawable="@drawable/vyu_foreground" />
+</adaptive-icon>

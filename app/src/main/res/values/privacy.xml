@@ -1,0 +1,29 @@
+<resources>
+    <string name="privacy_controls">Privacy and controls</string>
+    <string name="private_import">Only the photo you pick. Vyu encrypts a local copy and leaves the original alone.</string>
+    <string name="protect_photos">Block screenshots</string>
+    <string name="protect_hint">While a photo wallpaper is visible, ask Android to block screenshots, recordings and screen sharing of Vyu. Anyone looking at your unlocked screen can still see it.</string>
+    <string name="privacy_back">Back to Vyu Settings</string>
+    <string name="private_photos">Wallpaper photos</string>
+    <string name="no_private_photos">No saved copies</string>
+    <string name="checking_photos">Checking copies…</string>
+    <string name="photo_details">Vyu keeps selected wallpapers and recent copies for Undo. Canceled previews are discarded. No gallery access or cloud upload.</string>
+    <string name="clear_private">Delete wallpaper copies</string>
+    <string name="clear_confirm">Delete Vyu’s copies?</string>
+    <string name="clear_description">This removes Vyu’s saved photo wallpapers, including Undo copies. A photo in use will switch to Tide. Your original photos and Samsung wallpaper stay unchanged. This can’t be undone.</string>
+    <string name="delete_local">Delete copies</string>
+    <string name="removed_private">Wallpaper copies removed from Vyu</string>
+    <string name="photo_failed">Couldn’t open the saved wallpaper securely. Try selecting it again.</string>
+    <string name="remove_failed">Vyu couldn’t remove all copies. Check storage and try again.</string>
+    <string name="no_cleanup">Recovery mode protects existing files. Deletion is unavailable until the layout can be read.</string>
+    <string name="hide_before_typing">Show results only after typing</string>
+    <string name="query_hint">Home Search starts blank when enabled. App Library still lists all apps. Vyu clears searches when you leave.</string>
+    <string name="drag_only_editing">Move only in edit mode</string>
+    <string name="drag_only_hint">Long-press a shortcut to open its menu. Choose Edit Home Screen before dragging.</string>
+    <string name="access_info">Vyu reads the Wi-Fi connection state for its indicator. It has no internet, location, contacts or photo library permission.</string>
+    <string name="secure_failed">Some wallpaper copies need attention. Choose a photo again or remove Vyu’s copies.</string>
+    <plurals name="copies_count">
+        <item quantity="one">%1$d local copy</item>
+        <item quantity="other">%1$d local copies</item>
+    </plurals>
+</resources>

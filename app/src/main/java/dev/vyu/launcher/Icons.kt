@@ -1,0 +1,299 @@
+package dev.vyu.launcher
+
+import android.text.format.DateFormat
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
+import androidx.compose.material3.Text
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.draw.*
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.*
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.*
+import androidx.compose.ui.unit.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.delay
+import java.util.Date
+
+private val MiniMask=RoundedCornerShape(29)
+private val mask=GenericShape { s,_ ->
+    val w=s.width
+    val h=s.height
+    moveTo(w*.5f,0f)
+    cubicTo(w*.94f,0f,w,h*.06f,w,h*.5f)
+    cubicTo(w,h*.94f,w*.94f,h,w*.5f,h)
+    cubicTo(w*.06f,h,0f,h*.94f,0f,h*.5f)
+    cubicTo(0f,h*.06f,w*.06f,0f,w*.5f,0f)
+    close()
+}
+
+@Composable
+fun PressHint(ui:Session) {
+    Spacer(Modifier.fillMaxSize().graphicsLayer {}.drawWithCache {
+        val bounds=ui.pressHint
+        val outline=bounds?.let { mask.createOutline(it.size,layoutDirection,this) }
+        onDrawBehind {
+            if(bounds!=null && outline!=null) translate(bounds.left,bounds.top) {
+                drawOutline(outline,Color.Black.copy(alpha=ui.hintAlpha))
+            }
+        }
+    })
+}
+
+@Composable
+fun Magnifier(size:Dp) {
+    val ink=LocalPalette.current.accent
+    Canvas(Modifier.size(size)) {
+        val w=this.size.width
+        drawCircle(ink,w*.31f,Offset(w*.4f,w*.4f),style=Stroke(w*.12f))
+        drawLine(ink,Offset(w*.63f,w*.63f),Offset(w*.93f,w*.93f),w*.14f,StrokeCap.Round)
+    }
+}
+
+// One paint set per finish, shared by Home, miniatures, Library and Search.
+// The only per-app variation is contrast extraction for two-tone legacy art.
+internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:Int) {
+    private val ink=if(style==Finish.Tinted) Color.hsv(hue.toFloat(),.74f,1f) else Color.White
+    val base=when(style) {
+        Finish.Dark -> Color(0xff181a22)
+        Finish.Clear -> if(reduced) Color(0xff283552) else Color(0x40102244)
+        Finish.Tinted -> Color.hsv(hue.toFloat(),.23f,.145f)
+        Finish.Default -> Color.Transparent
+    }
+    val glass=Color(0xff061129).copy(alpha=opacity/100f*.60f)
+    val rim=style==Finish.Clear && !reduced
+    private val mono=if(style==Finish.Default) null else ColorFilter.tint(ink)
+    private val legacy=if(style==Finish.Default) null else {
+        val m=FloatArray(20)
+        val clear=style==Finish.Clear
+        for(i in 0..2) {
+            if(style==Finish.Dark) {
+                m[5*i+i]=.86f
+                for(k in 0..2) m[5*i+k]-=.17f
+                m[5*i+4]=14f
+            } else {
+                val channel=when(i) { 0 -> ink.red; 1 -> ink.green; else -> ink.blue }
+                m[5*i]=.22f*channel; m[5*i+1]=.67f*channel; m[5*i+2]=.11f*channel
+                m[5*i+4]=if(clear) 30f else 8f
+            }
+        }
+        m[18]=if(clear).82f else 1f
+        ColorFilter.colorMatrix(ColorMatrix(m))
+    }
+    private val filters=HashMap<IconTones,ColorFilter>()
+    fun filter(art:Artwork):ColorFilter? {
+        if(style==Finish.Default) return null
+        if(art.mono!=null) return mono
+        val tone=art.tones ?: return legacy
+        if(style==Finish.Dark) return legacy
+        filters[tone]?.let { return it }
+        // Use luminance contrast as alpha, preserving antialiased edges.
+        val factor=285f/(tone.ink-tone.plate)
+        val result=ColorFilter.colorMatrix(ColorMatrix(floatArrayOf(
+            0f,0f,0f,0f,255f*ink.red,
+            0f,0f,0f,0f,255f*ink.green,
+            0f,0f,0f,0f,255f*ink.blue,
+            .22f*factor,.67f*factor,.11f*factor,0f,-tone.plate*factor
+        )))
+        if(filters.size<128) filters[tone]=result
+        return result
+    }
+}
+
+// Read the finish at draw time only. Wallpaper, privacy and label changes
+// leave it intact, and switching finish never starts a transition per icon.
+internal val LocalIconFinish=staticCompositionLocalOf<State<IconFinish>> { error("No icon finish") }
+
+@Composable
+internal fun rememberIconFinish(look:Look):State<IconFinish> {
+    val style=look.style
+    val hue=if(style==Finish.Tinted) look.hue else 0
+    val reduced=style==Finish.Clear && look.reduced
+    val opacity=if(style==Finish.Clear) look.opacity else 0
+    return rememberUpdatedState(remember(style,hue,reduced,opacity) { IconFinish(style,hue,reduced,opacity) })
+}
+
+@Composable
+fun ArtworkIcon(app:App?,size:Dp) = ArtworkIcon(app,size,LocalIconFinish.current)
+
+@Composable
+internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,rememberIconFinish(preview))
+
+@Composable
+private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
+    val catalog=LocalApps.current
+    var art by remember(app,catalog) { mutableStateOf(app?.let(catalog::cached)) }
+    if(art==null && app!=null) LaunchedEffect(app,catalog) { art=catalog.icon(app) }
+    // A miniature is only 14–24 dp. Use the hardware round-rect path there
+    // instead of a separate Bézier clip and border for every child in a folder.
+    val shape=if(edge<30.dp) MiniMask else mask
+    Box(Modifier.size(edge).clip(shape).drawWithCache {
+        val artwork=art
+        val full=artwork?.full?.asImageBitmap()
+        val mono=artwork?.mono?.asImageBitmap()
+        val side=size.minDimension.toInt()
+        val target=IntSize(side,side)
+        val start=IntOffset((size.width.toInt()-side)/2,(size.height.toInt()-side)/2)
+        val outline=shape.createOutline(size,layoutDirection,this)
+        // Draw both rims directly inside the existing clip. Generic-shape
+        // Modifier.border otherwise rasterizes another mask per miniature.
+        val frame=Stroke(kotlin.math.ceil(.65.dp.toPx())*2)
+        val rim=Stroke(kotlin.math.ceil(1.dp.toPx())*2)
+        val border=Brush.verticalGradient(listOf(Color.White.copy(.56f),
+            Color.White.copy(.06f),Color.Black.copy(.13f)))
+        val light=Brush.linearGradient(0f to Color.White.copy(.52f),
+            .28f to Color.White.copy(.08f),.65f to Color.Transparent,1f to Color.White.copy(.28f))
+        val shine=Brush.linearGradient(0f to Color.White.copy(.95f),.42f to Color.White.copy(.12f),
+            .66f to Color.White.copy(.04f),1f to Color.White.copy(.82f))
+        onDrawBehind {
+            if(artwork==null || full==null) drawRect(Color.White.copy(.13f))
+            else {
+                val paint=finish.value
+                if(paint.base.alpha<1f) drawRect(Color.White.copy(.13f))
+                if(paint.style!=Finish.Default) drawRect(paint.base)
+                if(paint.style==Finish.Clear) {
+                    drawRect(paint.glass)
+                    drawRect(light)
+                }
+                val bitmap=if(paint.style!=Finish.Default && mono!=null) mono else full
+                drawImage(bitmap,dstOffset=start,dstSize=target,colorFilter=paint.filter(artwork))
+                if(paint.rim) drawOutline(outline,shine,style=rim)
+            }
+            drawOutline(outline,border,style=frame)
+        }
+    }) {
+        if(app==null) Text("?",Modifier.align(Alignment.Center),fontWeight=FontWeight.Bold)
+    }
+}
+
+@Composable
+fun Face(tile:Tile,size:Dp) {
+    val catalog=LocalInventory.current
+    when {
+        tile.id==CLOCK -> ClockFace(size)
+        tile.folder -> Glass(Modifier.size(size),size*.29f) {
+            val count = tile.children.size
+            val compact = count <= 4
+            val columns = if (compact) 2 else 3
+            val rows = if (!compact) 3 else (count + 1) / 2
+            val gap = size * if (compact) .055f else .037f
+            val mini = size * if (compact) .35f else .23f
+            Column(Modifier.align(Alignment.Center), verticalArrangement=Arrangement.spacedBy(gap),
+                horizontalAlignment=Alignment.CenterHorizontally) {
+                repeat(rows) { y ->
+                    Row(horizontalArrangement=Arrangement.spacedBy(gap)) {
+                        repeat(if (count == 1) 1 else columns) { x ->
+                            val id = tile.children.getOrNull(y * columns + x)
+                            if (id == null) Spacer(Modifier.size(mini)) else ArtworkIcon(catalog[id],mini)
+                        }
+                    }
+                }
+            }
+        }
+        else -> ArtworkIcon(catalog[tile.id],size)
+    }
+}
+
+@Composable
+private fun ClockFace(size:Dp) {
+    val context=LocalContext.current
+    var active by remember { mutableStateOf(false) }
+    LifecycleResumeEffect(Unit) { active=true; onPauseOrDispose { active=false } }
+    var now by remember { mutableStateOf(Date()) }
+    LaunchedEffect(active) {
+        while(active) { now=Date(); delay(60000-System.currentTimeMillis()%60000) }
+    }
+    val time=DateFormat.getTimeFormat(context).format(now)
+    val date=DateFormat.format("EEE d",now).toString()
+    Glass(Modifier.size(size).semantics { contentDescription="$time, $date" },size*.3f,true) {
+        Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
+            Text(date,fontSize=10.sp,color=LocalPalette.current.accent,maxLines=1)
+            Text(time,fontSize=if(time.length>5)11.sp else 15.sp,fontWeight=FontWeight.Bold,maxLines=1,
+                autoSize=androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize=7.sp,maxFontSize=15.sp))
+        }
+    }
+}
+
+@Composable
+fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean=false,reveal:State<Float>?=null,compactPreview:Boolean=false) {
+    val ui=LocalSession.current
+    val look=LocalControls.current
+    val anchor=remember { IconAnchor() }
+    val key=if(nested) "nested:${tile?.id}" else "slot:$slot"
+    
+    DisposableEffect(key) { onDispose { ui.hits.remove(key) } }
+    val highlight by remember(slot,nested) { derivedStateOf { ui.drag?.over==slot && !nested && ui.drag!=null } }
+    val grouping by remember(slot) { derivedStateOf { highlight && ui.drag?.grouping==true } }
+    val dragged by remember(tile?.id) { derivedStateOf { tile!=null && ui.drag?.id==tile.id } }
+    val base=modifier.onPlaced {
+        ui.hits[key]=Hit(tile?.id,it,slot,nested,anchor)
+    }.then(if (highlight) Modifier.border(2.dp,Color.White,RoundedCornerShape(24.dp))
+        .background(Color.White.copy(.19f),RoundedCornerShape(24.dp)) else Modifier)
+    if(tile==null) { Box(base); return }
+    key(tile.id) {
+        val app=LocalInventory.current[tile.id]
+        val title=when {
+            tile.folder -> tile.title
+            tile.id==CLOCK -> stringResource(R.string.time)
+            else -> app?.label ?: stringResource(R.string.unavailable)
+        }
+        val pressed by remember(key) { derivedStateOf { ui.pressed==key } }
+        val scale=animateFloatAsState(when {
+            grouping -> 1.13f
+            highlight -> .83f
+            pressed -> .943f
+            else -> 1f
+        },when {
+            pressed -> tween(Design.press,easing=LinearOutSlowInEasing)
+            ui.cancelledPress==key && !highlight -> snap()
+            else -> Design.release
+        },label="touch")
+        val menu=stringResource(R.string.more)
+        val edit=stringResource(R.string.edit)
+        val move=stringResource(R.string.move)
+        val open={ ui.open(tile,anchor.bounds) }
+        BoxWithConstraints(base.semantics(mergeDescendants=true) {
+            contentDescription=title
+            customActions=listOf(CustomAccessibilityAction(menu) { ui.popup(tile.id); true },
+                CustomAccessibilityAction(edit) { ui.editing=true; true },
+                CustomAccessibilityAction(move) { ui.menuId=tile.id; ui.panel=Panel.Move; true })
+        }.settlingTap(ui.pager,tile.id,open).clickable(interactionSource=null,indication=null,onClick=open),
+            contentAlignment=Alignment.Center) {
+            val show=!dock && !look.large
+            val textHeight=if(show) with(LocalDensity.current) { Design.caption.toDp()*1.4f+4.dp } else 0.dp
+            val icon=minOf(if(look.large)Design.large else Design.icon,maxWidth-6.dp,maxHeight-textHeight-3.dp).coerceAtLeast(32.dp)
+            Column(Modifier.graphicsLayer {
+                alpha=if(dragged) .18f else 1f
+                scaleX=scale.value
+                scaleY=scale.value
+            },horizontalAlignment=Alignment.CenterHorizontally) {
+                Box(Modifier.size(icon).graphicsLayer {
+                    val phase=reveal?.value ?: 1f
+                    scaleX=1f+(1f-phase)*(if(compactPreview) 1f else .32f)
+                    scaleY=scaleX
+                    translationY=(1f-phase)*9.dp.toPx()
+                }.onPlaced {
+                    anchor.position=it
+                }.shadow(3.dp,mask,clip=false)) {
+                    Face(tile,icon)
+                }
+                if(show) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(title,Modifier.fillMaxWidth().graphicsLayer { alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f) }.clearAndSetSemantics {},textAlign=TextAlign.Center,
+                        fontSize=Design.caption,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
+                        style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=Shadow(
+                            Color.Black.copy(.94f),Offset(0f,2f),7f)))
+                }
+            }
+        }
+    }
+}
