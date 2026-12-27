@@ -32,10 +32,15 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
     // A cancelled press should not run a release spring throughout a swipe.
     var cancelledPress:String?=null
     var panel by mutableStateOf(Panel.None)
+    // The sheet still owns pointer input during its dismissal animation.
+    // The Home detector runs before the sheet's own clickable shield.
+    internal var retainedPanel by mutableStateOf<Panel?>(null)
     var sheetSize by mutableStateOf(androidx.compose.ui.unit.IntSize.Zero)
     var themePreview by mutableStateOf(false)
     var draft by mutableStateOf<Look?>(null)
     var folder by mutableStateOf<Tile?>(null)
+    internal var retainedFolder by mutableStateOf<Tile?>(null)
+    internal val folderClosing get() = folder==null && retainedFolder!=null
     var folderBounds by mutableStateOf(Rect.Zero)
     var returnSearch=false
     var menuId by mutableStateOf("")
@@ -59,12 +64,28 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
     val hits=mutableMapOf<String,Hit>()
     private var settling:Job? = null
     val home get()=model.layout!!
+    // A slider can deliver its final value after Back or a second tap. Apply
+    // deltas to the current draft only, never to the last composed snapshot.
+    internal inline fun editDraft(change:(Look)->Look) {
+        if(panel!=Panel.Customize || themePreview) return
+        val current=draft ?: return
+        draft=change(current)
+    }
     fun go(page:Int) { scope.launch { pager.animateScrollToPage(page.coerceIn(0,pages),animationSpec=Design.page) } }
     fun change(next:Layout) {
         if (next == home) return
         model.save(next)
         folder=folder?.let { home[home.find(it.id)]?.takeIf(Tile::folder) }
         showUndo()
+    }
+    fun addShortcut(app:App) {
+        if (!model.canPlace(app)) {
+            model.message(R.string.unavailable)
+            return
+        }
+        if (app.id in home.placedIds) return
+        change(home.add(app.id))
+        model.message(R.string.added)
     }
     fun applyArrangement(next:Layout?) {
         val original=home
@@ -209,11 +230,27 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
 
 val LocalSession=staticCompositionLocalOf<Session> { error("No session") }
 
+// A click can begin before Back and end after the owner has left. Abort
+// that stream above the children, even before the exit shield is placed.
+internal fun Modifier.guardOverlay(owner: Any, active: () -> Boolean) = pointerInput(owner) {
+    awaitEachGesture {
+        val first = awaitFirstDown(false, PointerEventPass.Initial)
+        var cancelled = !active()
+        if (cancelled) first.consume()
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Initial)
+            if (!active()) cancelled = true
+            if (cancelled) event.changes.forEach { it.consume() }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
 // Own the pointer above the pager. A page can leave composition while its shortcut is in flight.
 fun Modifier.homeGestures(ui:Session) = pointerInput(ui) {
     awaitEachGesture {
         val first=awaitFirstDown(false,PointerEventPass.Initial)
-        if(ui.panel!=Panel.None || ui.pager.currentPage>=ui.pages || ui.progress>0f) return@awaitEachGesture
+        if(ui.panel!=Panel.None || ui.retainedPanel!=null || ui.folderClosing || ui.pager.currentPage>=ui.pages || ui.progress>0f)
+            return@awaitEachGesture
         val nested=ui.folder!=null
         val hit=ui.hitAt(first.position,nested) ?: return@awaitEachGesture
         val id=hit.id

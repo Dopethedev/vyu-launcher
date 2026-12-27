@@ -139,10 +139,10 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                 // The Search sheet covers and consumes pointer input while visible.
                 // Keep the pager and drag detectors intact across keyboard transitions.
                 val blocked by remember { derivedStateOf {
-                    ui.folder!=null || (ui.panel!=Panel.None && ui.panel!=Panel.Search)
+                    ui.folder!=null || ui.folderClosing || ui.retainedPanel!=null || (ui.panel!=Panel.None && ui.panel!=Panel.Search)
                 } }
                 val covered by remember { derivedStateOf {
-                    ui.folder!=null || ui.panel!=Panel.None || ui.pulling || ui.progress>0f
+                    ui.folder!=null || ui.folderClosing || ui.retainedPanel!=null || ui.panel!=Panel.None || ui.pulling || ui.progress>0f
                 } }
                 Box(Modifier.fillMaxSize().semantics {
                     if(covered) hideFromAccessibility()
@@ -343,12 +343,12 @@ private fun Backdrop(wall:Wallpaper?,guard:ScreenGuard,protect:Boolean) {
 private fun PaperSystemBars(activity:android.app.Activity, ui:Session) {
     val bars=remember(activity) { androidx.core.view.WindowCompat.getInsetsController(activity.window,activity.window.decorView) }
     val home by remember(ui) { derivedStateOf {
-        ui.folder==null && ui.pager.currentPage<ui.pages && ui.progress<.5f
+        ui.folder==null && ui.pager.currentPage<ui.pages && ui.progress<.5f &&
+            (ui.panel==Panel.None || ui.panel==Panel.Customize || ui.panel==Panel.Search)
     } }
-    val bottom=home
-    DisposableEffect(bars,home,bottom) {
+    DisposableEffect(bars,home) {
         bars.isAppearanceLightStatusBars=home
-        bars.isAppearanceLightNavigationBars=bottom
+        bars.isAppearanceLightNavigationBars=home
         onDispose {
             bars.isAppearanceLightStatusBars=false
             bars.isAppearanceLightNavigationBars=false
@@ -387,7 +387,33 @@ private fun customizationDepth(ui:Session):State<Float> {
 @Composable
 private fun SearchHost(ui:Session,inset:Offset,cachePages:Boolean) {
     val visible by remember { derivedStateOf { ui.progress>0f || ui.panel==Panel.Search } }
-    var retained by remember { mutableStateOf(false) }
+    // Library owns the only field while its search is open. Dropping the
+    // retention marker also avoids rebuilding Home Search during Library exit.
+    var retained by remember(cachePages,ui.libraryQuery) { mutableStateOf(false) }
+    if(cachePages && !retained && !visible && !ui.libraryQuery && LocalWall.current!=null) {
+        // Pay the one-time text field setup cost on a quiet Home screen.
+        // SearchLayer keeps this bar disabled, off-screen and without results.
+        // Opening by tap or pull always bypasses the idle wait.
+        val window=LocalWindowInfo.current
+        var resumed by remember { mutableStateOf(false) }
+        androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+            resumed=true
+            onPauseOrDispose { resumed=false }
+        }
+        LaunchedEffect(ui,window) {
+            snapshotFlow {
+                resumed && window.isWindowFocused && ui.panel==Panel.None && !ui.editing &&
+                    !ui.pulling && ui.folder==null && ui.drag==null && ui.pressed==null &&
+                    ui.pressHint==null && !ui.pager.isScrollInProgress &&
+                    ui.pager.currentPage<ui.pager.pageCount-1
+            }.collectLatest { idle ->
+                if(idle) {
+                    delay(1500)
+                    retained=true
+                }
+            }
+        }
+    }
     if(visible && cachePages && !retained) SideEffect { retained=true }
     if(visible || (retained && cachePages && !ui.libraryQuery)) {
         // The field translates upward by 78 dp as Search closes. Clip the
@@ -406,6 +432,14 @@ private fun EmptySpace(page:Int,modifier:Modifier) {
     val ui=LocalSession.current
     DisposableEffect(page) { onDispose { ui.hits.remove("free$page") } }
     Box(modifier.onPlaced { ui.hits["free$page"]=Hit(null,it,-1) })
+}
+
+// The window moves through logical pages. Its visible dot centers stay in
+// the capsule even when the number of Home pages exceeds the display cap.
+internal fun activeDot(position:Float,total:Int,count:Int):Float {
+    val page=position.coerceIn(0f,(total-1).toFloat())
+    val start=(page-(count-1)*.5f).coerceIn(0f,(total-count).toFloat())
+    return page-start
 }
 
 @Composable
@@ -477,12 +511,12 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
                         val opacity=dots.value
                         if(opacity<=0f) return@Canvas
                         val position=pager.currentPage+pager.currentPageOffsetFraction
-                        val active=(position-(count-1)*.5f).coerceIn(0f,(pages+1-count).toFloat())
+                        val active=activeDot(position,pages+1,count)
                         val step=11.dp.toPx()*(if(layoutDirection==LayoutDirection.Rtl) -1f else 1f)
                         repeat(count) { i ->
-                            val weight=(1f-abs(i-(position-active))).coerceIn(0f,1f)
+                            val weight=(1f-abs(i-active)).coerceIn(0f,1f)
                             drawCircle(lerp(Color.White,accent,weight),3.dp.toPx()*(.87f+.2f*weight),
-                                center+Offset((i-active-(count-1)*.5f)*step,0f),opacity*(.4f+.6f*weight))
+                                center+Offset((i-(count-1)*.5f)*step,0f),opacity*(.4f+.6f*weight))
                         }
                     }
                 }

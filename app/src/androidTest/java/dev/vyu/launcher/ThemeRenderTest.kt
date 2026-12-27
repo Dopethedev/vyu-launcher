@@ -1,6 +1,7 @@
 package dev.vyu.launcher
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -98,6 +99,26 @@ class ThemeRenderTest {
             assertTrue("Unrelated preview for $preset", own < 24 * reference.size)
             assertTrue("Mismatched or duplicate preview for $preset",
                 errors.all { (other, error) -> other == preset || own < error })
+        }
+    }
+
+    @Test fun studioNativeSizeKeepsEveryPixel() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        for (preset in Preset.entries.filter { it.group == ThemeGroup.Studio }) {
+            val native = prepare(context, preset.wall, 1080, 2400)
+            val expected = requireNotNull(BitmapFactory.decodeResource(context.resources, preset.art,
+                BitmapFactory.Options().apply { inScaled = false }))
+            try {
+                assertTrue(preset.wall, native.image.isMutable)
+                assertFalse(preset.wall, native.image.hasAlpha())
+                assertEquals(Bitmap.Config.ARGB_8888, native.image.config)
+                assertTrue("Native art changed for " + preset.wall, expected.sameAs(native.image))
+            } finally {
+                expected.recycle()
+                native.image.recycle()
+                native.soft.recycle()
+                native.dim.recycle()
+            }
         }
     }
 

@@ -67,7 +67,15 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
     // and any previously blank pages are part of the user's layout.
     fun withoutPackage(pkg: String, capacity: Int): Layout {
         require(capacity > 0)
-        fun matches(id: String) = id.substringAfter(':').substringBefore('/') == pkg
+        fun matches(id: String): Boolean {
+            if (id.startsWith("#")) return false
+            val start = id.indexOf(':') + 1
+            val end = start + pkg.length
+            return id.startsWith(pkg, start) && (end == id.length || id[end] == '/')
+        }
+        // Unrelated removals are common. Avoid rebuilding each page in every
+        // undo entry when this package never appeared in the layout.
+        if (slots.none { it != null && (matches(it.id) || it.children.any(::matches)) }) return this
         fun prune(tile: Tile?): Tile? {
             if (tile == null || matches(tile.id)) return null
             if (!tile.folder) return tile
@@ -200,6 +208,20 @@ class History {
     val canUndo get() = prior.isNotEmpty()
     fun undo() = prior.removeLastOrNull()
     fun clear() = prior.clear()
+
+    // Rebase old edits on the same uninstall as Home. Skip entries whose
+    // only difference was the removed app, including consecutive duplicates.
+    internal fun removePackage(pkg: String, capacity: Int, current: Layout) {
+        var newer = current
+        for (i in prior.lastIndex downTo 0) {
+            val kept = prior[i].withoutPackage(pkg, capacity)
+            if (kept == newer) prior.removeAt(i)
+            else {
+                prior[i] = kept
+                newer = kept
+            }
+        }
+    }
 
     fun photoNames(): Set<String> = buildSet {
         for (entry in prior) if (entry.look.wall.startsWith("sky-")) add(entry.look.wall)

@@ -27,28 +27,39 @@ private fun Canvas.cover(image: Bitmap, focusY: Float = .5f) {
     drawBitmap(image, null, RectF(x, y, width - x, y + h), Paint(Paint.FILTER_BITMAP_FLAG))
 }
 
-private suspend fun builtIn(context: Context, canvas: Canvas, preset: Preset) {
-    when (preset) {
-        Preset.Volt -> volt(canvas)
-        Preset.Orbit -> orbit(canvas)
-        Preset.Tide, Preset.Dawn -> tide(canvas, preset == Preset.Dawn)
-        else -> {
-            // The art lives in drawable-nodpi. Decode only the selected image
-            // at Home size. A card never needs a full-size intermediate.
-            val options = BitmapFactory.Options().apply {
-                inScaled = false
-                inSampleSize = when {
-                    canvas.width <= 216 && canvas.height <= 400 -> 4
-                    canvas.width <= 400 && canvas.height <= 900 -> 2
-                    else -> 1
-                }
+// Decode the Studio prints straight into their final, mutable image on a
+// matching screen. At 1080 × 2400 this avoids a second 9.89 MiB allocation
+// and a full-screen copy. Other sizes retain the same focal crop.
+private suspend fun builtIn(context: Context, w: Int, h: Int, preset: Preset): Bitmap {
+    if (preset.art != 0) {
+        val options = BitmapFactory.Options().apply {
+            inScaled = false
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+            inSampleSize = when {
+                w <= 216 && h <= 400 -> 4
+                w <= 400 && h <= 900 -> 2
+                else -> 1
             }
-            val image = BitmapFactory.decodeResource(context.resources, preset.art, options)
-            if (image == null) tide(canvas, false)
-            else try {
+        }
+        val image = BitmapFactory.decodeResource(context.resources, preset.art, options)
+        if (image != null) {
+            if (image.width == w && image.height == h && image.isMutable &&
+                image.config == Bitmap.Config.ARGB_8888 && !image.hasAlpha()) return image
+            try {
                 currentCoroutineContext().ensureActive()
-                canvas.cover(image, preset.focusY)
+                return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {
+                    Canvas(it).cover(image, preset.focusY)
+                }
             } finally { image.recycle() }
+        }
+    }
+    return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {
+        val canvas = Canvas(it)
+        when (preset) {
+            Preset.Volt -> volt(canvas)
+            Preset.Orbit -> orbit(canvas)
+            else -> tide(canvas, preset == Preset.Dawn)
         }
     }
 }
@@ -60,8 +71,7 @@ private val cards = LruCache<Preset,Bitmap>(Preset.entries.size)
 internal fun cachedThumbnail(preset: Preset): Bitmap? = cards.get(preset)
 
 internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withContext(renderWorker) {
-    cachedThumbnail(preset) ?: Bitmap.createBitmap(216,324,Bitmap.Config.ARGB_8888).also {
-        builtIn(context, Canvas(it), preset)
+    cachedThumbnail(preset) ?: builtIn(context, 216, 324, preset).also {
         ensureActive()
         it.setHasAlpha(false)
         it.prepareToDraw()
@@ -77,22 +87,7 @@ suspend fun prepare(context: Context,key: String,width: Int,height: Int): Wallpa
     val factor = min(1f,2400f/max(width,height))
     val w = max(1,(width*factor).roundToInt())
     val h = max(1,(height*factor).roundToInt())
-    val full = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-    try {
-        render(context,key,width,height,full)
-    } catch (cancelled: CancellationException) {
-        // This buffer has never reached Home. Release it before starting
-        // another full-size decode when the user is tapping presets quickly.
-        full.recycle()
-        throw cancelled
-    }
-}
-
-private suspend fun render(context: Context,key: String,width: Int,height: Int,full: Bitmap): Wallpaper {
     val job = currentCoroutineContext()
-    val w = full.width
-    val h = full.height
-    val canvas = Canvas(full)
     val photo = if (PhotoVault.accepts(key)) {
         // Only the background renderer opens a saved photo. A legacy JPEG is
         // copied, authenticated and verified before the old copy is removed.
@@ -108,14 +103,26 @@ private suspend fun render(context: Context,key: String,width: Int,height: Int,f
             data.fill(0)
         }
     } else null
-    if (photo != null) {
+    val full = if (photo != null) {
         try {
             job.ensureActive()
-            canvas.cover(photo)
+            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also { Canvas(it).cover(photo) }
         } finally { photo.recycle() }
-    } else builtIn(context,canvas,Preset.forWall(key))
-    job.ensureActive()
-    // Two separable box passes on a small buffer. No live full-window blur.
+    } else builtIn(context,w,h,Preset.forWall(key))
+    try {
+        job.ensureActive()
+        render(key,width,height,full,photo!=null)
+    } catch (cancelled: CancellationException) {
+        // The unpublished bitmap is safe to release even on rapid theme taps.
+        full.recycle()
+        throw cancelled
+    }
+}
+
+private suspend fun render(key: String,width: Int,height: Int,full: Bitmap,isPhoto:Boolean): Wallpaper {
+    val job = currentCoroutineContext()
+    val w = full.width
+    val h = full.height
     val sw=max(1,w/8)
     val sh=max(1,h/8)
     val soft=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888)
@@ -150,13 +157,13 @@ private suspend fun render(context: Context,key: String,width: Int,height: Int,f
     // Keep the soft glass and dimmed transition samples in their original
     // colors. Apply the static readability shade once, off the frame path.
     val paper=key==Preset.Koi.wall
-    val shaded=(bright && !paper) || photo!=null
+    val shaded=(bright && !paper) || isPhoto
     if (shaded) {
         val brush=Paint().apply {
             shader=LinearGradient(0f,0f,0f,h.toFloat(),
                 intArrayOf(0x82000000.toInt(),0x54000000,0x63000000),null,Shader.TileMode.CLAMP)
         }
-        canvas.drawRect(0f,0f,w.toFloat(),h.toFloat(),brush)
+        Canvas(full).drawRect(0f,0f,w.toFloat(),h.toFloat(),brush)
     }
     // Both preset drawings and the center-cropped JPEG fill the viewport.
     full.setHasAlpha(false)
@@ -172,7 +179,7 @@ private suspend fun render(context: Context,key: String,width: Int,height: Int,f
     full.prepareToDraw()
     soft.prepareToDraw()
     dim.prepareToDraw()
-    return Wallpaper(full,soft,dim,bright,lens,photo!=null,key)
+    return Wallpaper(full,soft,dim,bright,lens,isPhoto,key)
 }
 
 // Original layered seascape. Coordinates stay normalized to the viewport.

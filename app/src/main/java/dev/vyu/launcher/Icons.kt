@@ -75,6 +75,7 @@ fun Magnifier(size:Dp) {
 // The only per-app variation is contrast extraction for two-tone legacy art.
 internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:Int, plate:Plate?) {
     val matte=plate!=null
+    val plateShape=plate?.shape
     private val ink=plate?.ink ?: if(style==Finish.Tinted) Color.hsv(hue.toFloat(),.74f,1f) else Color.White
     val base=when(style) {
         Finish.Dark -> Color(0xff181a22)
@@ -139,27 +140,33 @@ internal fun rememberIconFinish(look:Look):State<IconFinish> {
 }
 
 @Composable
-fun ArtworkIcon(app:App?,size:Dp) = ArtworkIcon(app,size,LocalIconFinish.current,LocalPlate.current)
+fun ArtworkIcon(app:App?,size:Dp) = ArtworkIcon(app,size,LocalIconFinish.current)
 
 @Composable
-internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,rememberIconFinish(preview),preview.plate)
+internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,rememberIconFinish(preview))
 
 @Composable
-private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>, plate:Plate?) {
+private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
     val catalog=LocalApps.current
     var art by remember(app,catalog) { mutableStateOf(app?.let(catalog::cached)) }
     if(art==null && app!=null) LaunchedEffect(app,catalog) { art=catalog.icon(app) }
     // A miniature is only 14–24 dp. Use the hardware round-rect path there
     // instead of a separate Bézier clip and border for every child in a folder.
-    val shape=plate?.shape ?: if(edge<30.dp) MiniMask else mask
-    Box(Modifier.size(edge).clip(shape).drawWithCache {
+    // Changing Studio ink should update the existing clip and drawing, not
+    // recompose and remeasure every miniature in every visible folder.
+    val standardShape=if(edge<30.dp) MiniMask else mask
+    Box(Modifier.size(edge).graphicsLayer {
+        clip=true
+        shape=finish.value.plateShape ?: standardShape
+    }.drawWithCache {
         val artwork=art
         val full=artwork?.full?.asImageBitmap()
         val mono=artwork?.mono?.asImageBitmap()
         val side=size.minDimension.toInt()
         val target=IntSize(side,side)
         val start=IntOffset((size.width.toInt()-side)/2,(size.height.toInt()-side)/2)
-        val outline=shape.createOutline(size,layoutDirection,this)
+        // Only the standard finishes use the rim or border below.
+        val outline=standardShape.createOutline(size,layoutDirection,this)
         // Draw both rims directly inside the existing clip. Generic-shape
         // Modifier.border otherwise rasterizes another mask per miniature.
         val frame=Stroke(kotlin.math.ceil(.65.dp.toPx())*2)
@@ -285,7 +292,7 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
         }.settlingTap(ui.pager,tile.id,open).clickable(interactionSource=null,indication=null,onClick=open),
             contentAlignment=Alignment.Center) {
             val show=!dock && !look.large
-            val shape=LocalPlate.current?.shape ?: mask
+            val finish=LocalIconFinish.current
             val textHeight=if(show) with(LocalDensity.current) { Design.caption.toDp()*1.4f+4.dp } else 0.dp
             val icon=minOf(if(look.large)Design.large else Design.icon,maxWidth-6.dp,maxHeight-textHeight-3.dp).coerceAtLeast(32.dp)
             Column(Modifier.graphicsLayer {
@@ -294,36 +301,46 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
                 scaleY=scale.value
             },horizontalAlignment=Alignment.CenterHorizontally) {
                 Box(Modifier.size(icon).graphicsLayer {
+                    val paint=finish.value
+                    shape=paint.plateShape ?: mask
+                    shadowElevation=(if(paint.matte) 1.dp else 3.dp).toPx()
                     val phase=reveal?.value ?: 1f
                     scaleX=1f+(1f-phase)*(if(compactPreview) 1f else .32f)
                     scaleY=scaleX
                     translationY=(1f-phase)*9.dp.toPx()
                 }.onPlaced {
                     anchor.position=it
-                }.shadow(if(LocalPlate.current==null) 3.dp else 1.dp,shape,clip=false)) {
+                }) {
                     Face(tile,icon)
                 }
                 if(show) {
                     Spacer(Modifier.height(4.dp))
-                    val print=if(nested) Print.Regular else LocalPrint.current
-                    val paper=print==Print.Paper
-                    val studio=print!=Print.Regular
-                    val row=(slot-DOCK).mod(ui.capacity)/ui.columns
-                    val view=LocalViewport.current
-                    // The top of each Studio print is quiet. Protect captions
-                    // over the drawing itself on full pages and short screens.
-                    val busy=studio && (row>=3 || view.height<view.width*2)
-                    val backing=if(paper) Color(0xfffaf1df) else Color(0xff090c16)
-                    val caption=Modifier.graphicsLayer {
-                        alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f)
-                    }.clearAndSetSemantics {}
-                    Text(title,if(busy) caption.background(backing.copy(.88f),CircleShape).padding(horizontal=4.dp) else caption,
-                        textAlign=TextAlign.Center, color=if(paper) Color(0xff211c18) else Color.White,
-                        fontSize=Design.caption,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
-                        style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=if(paper || busy) null else
-                            Shadow(Color.Black.copy(.94f),Offset(0f,2f),7f)))
+                    Caption(title,slot,nested,reveal)
                 }
             }
         }
     }
+}
+
+// Isolate ink/contrast updates from the measured icon and drag target.
+@Composable
+private fun Caption(title:String,slot:Int,nested:Boolean,reveal:State<Float>?) {
+    val ui=LocalSession.current
+    val print=if(nested) Print.Regular else LocalPrint.current
+    val paper=print==Print.Paper
+    val studio=print!=Print.Regular
+    val row=(slot-DOCK).mod(ui.capacity)/ui.columns
+    val view=LocalViewport.current
+    // The top of each Studio print is quiet. Protect captions
+    // over the drawing itself on full pages and short screens.
+    val busy=studio && (row>=3 || view.height<view.width*2)
+    val backing=if(paper) Color(0xfffaf1df) else Color(0xff090c16)
+    val caption=Modifier.graphicsLayer {
+        alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f)
+    }.clearAndSetSemantics {}
+    Text(title,if(busy) caption.background(backing.copy(.88f),CircleShape).padding(horizontal=4.dp) else caption,
+        textAlign=TextAlign.Center, color=if(paper) Color(0xff211c18) else Color.White,
+        fontSize=Design.caption,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
+        style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=if(paper || busy) null else
+            Shadow(Color.Black.copy(.94f),Offset(0f,2f),7f)))
 }

@@ -28,6 +28,38 @@ internal fun Layout.restoringSlotsOf(previous: Layout?): Layout? {
     return copy(slots = previous.slots)
 }
 
+// Explicit removals can arrive before the disk read or first inventory is
+// ready. Missing results from a scan alone never imply an uninstall.
+internal class HomeUpdates {
+    private val removed = linkedSetOf<String>()
+    // Search and menu rows can survive briefly until the package rescan.
+    // Keep their Add actions invalid even after reconciling the layout.
+    private val uninstalled = mutableSetOf<String>()
+    fun canPlace(pkg: String) = pkg !in uninstalled
+    fun installed(pkg: String) { uninstalled -= pkg }
+    private var placeholder: Layout? = null
+
+    fun empty(recovering: Boolean): Layout = Layout(List(DOCK) { null }).also {
+        placeholder = it.takeUnless { recovering }
+    }
+
+    fun awaitingSeed(home: Layout?) = home != null && placeholder === home
+    fun remove(pkg: String) { removed += pkg; uninstalled += pkg }
+
+    fun reconcile(home: Layout, before: Layout?, history: History, capacity: Int): Pair<Layout, Layout?> {
+        var current = home
+        var snapshot = before
+        for (pkg in removed) {
+            current = current.withoutPackage(pkg, capacity)
+            snapshot = snapshot?.withoutPackage(pkg, capacity)
+            history.removePackage(pkg, capacity, current)
+        }
+        removed.clear()
+        placeholder = null
+        return current to snapshot
+    }
+}
+
 // Accessed only on storageDispatcher. Never sweep a second time while another
 // Home or preview task could own a live draft or an undo entry.
 private var coldStart = true
@@ -61,6 +93,7 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     }
     val canRestoreArrangement get() = restoration != null
     private val history = History()
+    private val updates = HomeUpdates()
     var pageCapacity=24
     private var scan: Job? = null
     private var batch: Job? = null
@@ -92,23 +125,29 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
             delay(80)
             // Do not cancel an initial load or lose an event racing another batch.
             while (pending.isNotEmpty()) {
-                scan?.join()
+                val active = scan
+                active?.join()
+                // A refresh can replace the job while we are suspended. Wait
+                // for its full result before merging a partial catalog.
+                if (scan !== active) continue
                 val packages = pending.toSet()
                 pending.clear()
-                if (packages.isNotEmpty()) startScan(if (layout == null || packages.size > 8) null else packages)
+                val full = layout == null || updates.awaitingSeed(layout) || packages.size > 8
+                if (packages.isNotEmpty()) startScan(if (full) null else packages)
             }
         }
     }
     private val callback = object: LauncherApps.Callback() {
-        override fun onPackageAdded(pkg: String, user: UserHandle) = changed(pkg,user)
+        override fun onPackageAdded(pkg: String, user: UserHandle) {
+            if (user != apps.user) return
+            updates.installed(pkg)
+            changed(pkg,user)
+        }
         override fun onPackageChanged(pkg: String, user: UserHandle) = changed(pkg,user)
         override fun onPackageRemoved(pkg: String, user: UserHandle) {
             if (user != apps.user) return
-            layout?.let { old -> save(old.withoutPackage(pkg,pageCapacity),false) }
-            val forgotten=history.photoNames()
-            history.clear()
-            canUndo=false
-            pruneExpired(remembered=forgotten)
+            updates.remove(pkg)
+            layout?.takeUnless(updates::awaitingSeed)?.let { publish(it) }
             changed(pkg,user)
         }
         override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) =
@@ -123,6 +162,9 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         apps.launcher.registerCallback(callback)
         refresh()
     }
+
+    internal fun canPlace(app: App) =
+        catalog.byId[app.id] == app && updates.canPlace(app.component.packageName)
 
     fun message(id: Int) = Toast.makeText(context,id,Toast.LENGTH_SHORT).show()
     fun refresh() {
@@ -146,6 +188,12 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
             }
             catalog=result
             if (layout == null) load(result.list)
+            else if (packages == null && updates.awaitingSeed(layout) && result.list.isNotEmpty()) {
+                val seeded = withContext(Dispatchers.IO) { seed(result.list) }
+                // A user edit (even followed by Undo) takes precedence over
+                // the fallback if it happened while dock resolution ran.
+                if (updates.awaitingSeed(layout)) publish(seeded, seed = true)
+            }
         }
     }
 
@@ -172,9 +220,19 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         recovering=store.recovering
         if (recovering) message(R.string.read_failed)
         if (restored != null) {
-            layout = restored
-        } else if (all.isNotEmpty()) save(withContext(Dispatchers.IO) { seed(all) },false)
-        else layout = Layout(List(DOCK) { null })
+            publish(restored)
+        } else if (all.isNotEmpty()) publish(withContext(Dispatchers.IO) { seed(all) }, seed = true)
+        else layout = updates.empty(recovering)
+    }
+
+    private fun publish(home: Layout, seed: Boolean = false) {
+        val before = beforeOrganization
+        val (current, snapshot) = updates.reconcile(home, before, history, pageCapacity)
+        beforeOrganization = snapshot
+        layout = current
+        canUndo = history.canUndo
+        // Automatic reconciliation must never replace a recovery file.
+        if (!recovering && (seed || current !== home || snapshot !== before)) queueWrite(current)
     }
     internal fun privacy(look: Look) {
         val previous = layout ?: return
@@ -264,8 +322,14 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         )
         val dock = intents.map { intent ->
             val pm = context.packageManager
-            val packages = listOfNotNull(intent.resolveActivity(pm)?.packageName) +
-                pm.queryIntentActivities(intent,0).map { it.activityInfo.packageName }
+            val packages = try {
+                listOfNotNull(intent.resolveActivity(pm)?.packageName) +
+                    pm.queryIntentActivities(intent,0).map { it.activityInfo.packageName }
+            } catch (_: RuntimeException) {
+                // A device policy may reject one optional handler query.
+                // Preserve all other preferred slots and use the normal fallback.
+                emptyList()
+            }
             packages.firstNotNullOfOrNull { pkg -> unused.find { it.component.packageName == pkg } }
                 ?.also { unused.remove(it) }
         }.map { (it ?: unused.removeFirstOrNull())?.let { app -> Tile(app.id) } }
@@ -283,20 +347,27 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     }
     fun save(next: Layout, undoable: Boolean = true) {
         if (layout == next) return
+        val edited = if (updates.awaitingSeed(layout))
+            updates.reconcile(next, null, history, pageCapacity).first else next
+        if (edited !== next && edited == layout) return
         val remembered=history.photoNames().let { prior ->
             val selected=layout?.look?.wall
-            if (selected!=null && selected!=next.look.wall && PhotoVault.accepts(selected)) prior + selected else prior
+            if (selected!=null && selected!=edited.look.wall && PhotoVault.accepts(selected)) prior + selected else prior
         }
         layout?.takeIf { undoable }?.let { history.record(it); canUndo = true }
-        if (layout?.look?.wall != next.look.wall) migrationFailed=false
-        layout = next
+        if (layout?.look?.wall != edited.look.wall) migrationFailed=false
+        layout = edited
+        queueWrite(edited)
+        pruneExpired(remembered)
+    }
+
+    private fun queueWrite(next: Layout) {
         // Queued commits outlive the preview activity, in submission order.
         val previous = beforeOrganization
         writer.launch {
             try { store.write(next, previous) }
             catch (_: Exception) { withContext(Dispatchers.Main) { message(R.string.save_failed) } }
         }
-        pruneExpired(remembered)
     }
     fun undo() {
         history.undo()?.let { save(it,false) }

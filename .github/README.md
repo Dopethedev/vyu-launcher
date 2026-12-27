@@ -4,7 +4,9 @@
 
 Vyu is an offline Android home screen with a floating glass dock, folders, app search and fourteen built-in themes. Open Vyu to try it before choosing it as the default Home app. Long-press empty space and select **Customize** to preview a theme. **Cancel** restores the saved look.
 
-**Private preview 1.10.0** · Android 8.0 and up · `dev.vyu.launcher`
+**Private preview 1.10.1** · Android 8.0 and up · `dev.vyu.launcher`
+
+This update keeps unrelated Undo actions when an app is uninstalled, blocks taps through closing panels and preserves theme choices during quick edits. Matching full-size Studio artwork now avoids an extra bitmap copy.
 
 ## Studio
 
@@ -30,8 +32,8 @@ Keep signing credentials, APKs, raw device logs and screen captures out of Git. 
 
 ## Test status
 
-The Studio build passed 35 unit tests and 38 instrumentation checks on each of the Android 8 and 15 emulators. A final change to fit the Classics label at 155% font size was followed by the unit suite, six theme checks per emulator and a manual inspection on a 320 dp viewport. Both emulators installed and opened the optimized APK. This update still needs physical phone testing.
+Version 1.10.1 passed 41 local unit tests and 45 distinct instrumentation checks on each of Android 8 and 15. On Android 15 the Library category check passed separately with the overflow button visible. Both emulators opened the optimized preview. Lint reported 14 warnings and zero errors.
 
-The 1.9.1 test run passed 34 unit tests and 36 UI tests on each of Android 8 and Android 15. Short Galaxy M32 trials measured 88.7 FPS on Edit swipes and 87.5 FPS scrolling Customize. The first Customize opening and theme changes still drop frames. Theme changes averaged 57.3 FPS across ten taps. Sustained 90 FPS and physical 120 Hz operation remain unverified.
+A Galaxy M32 on Android 13 kept its default Home role and all 24 visible app and folder positions through the update. Edit swipes averaged 88.7 FPS. Compared with 1.10.0, the first Search gap improved from 411 to 189 ms, the first Customize gap grew from 244 to 332 ms, and the first four Studio switches averaged 57.1 FPS versus 63.6 previously. These short samples do not establish a sustained frame rate. The 90 Hz smoothness goal remains open. A 120 Hz phone and extended battery testing are still needed.
 
 [Launcher source](../app/src/main/java/dev/vyu/launcher) · [Unit tests](../app/src/test/java/dev/vyu/launcher) · [Theme artwork](../THEME-ART.md) · [Design research](../RESEARCH-1.8.md)

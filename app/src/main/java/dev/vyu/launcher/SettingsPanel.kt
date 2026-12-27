@@ -52,7 +52,10 @@ internal fun SettingsPanel() {
             .recoverCatching { chooser.launch(Intent(Settings.ACTION_SETTINGS)) }
             .onFailure { ui.model.message(R.string.settings_error) }
     }
-    fun save(next: Look) = ui.change(ui.home.copy(look = next))
+    fun save(change: (Look) -> Look) {
+        val current = ui.home
+        ui.change(current.copy(look = change(current.look)))
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal=16.dp)) {
         Row(Modifier.fillMaxWidth().padding(top=12.dp,bottom=11.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(11.dp)) {
@@ -107,17 +110,17 @@ internal fun SettingsPanel() {
                 DividerLine()
                 val hasClock = home.find(CLOCK) >= 0
                 Setting(R.string.time,hasClock) {
-                    ui.change(if (hasClock) ui.home.remove(CLOCK) else ui.home.add(CLOCK))
+                    ui.change(if (ui.home.find(CLOCK)>=0) ui.home.remove(CLOCK) else ui.home.add(CLOCK))
                 }
                 DividerLine()
                 Setting(R.string.privacy_controls) { controls=true }
             }
             Section(R.string.appearance) {
-                Setting(R.string.show_status,look.showStatus) { save(look.copy(showStatus=!look.showStatus)) }
+                Setting(R.string.show_status,look.showStatus) { save { it.copy(showStatus=!it.showStatus) } }
                 DividerLine()
-                Setting(R.string.charging_animation,look.chargeAnimation) { save(look.copy(chargeAnimation=!look.chargeAnimation)) }
+                Setting(R.string.charging_animation,look.chargeAnimation) { save { it.copy(chargeAnimation=!it.chargeAnimation) } }
                 DividerLine()
-                Setting(R.string.reduce,look.reduced) { save(look.copy(reduced=!look.reduced)) }
+                Setting(R.string.reduce,look.reduced) { save { it.copy(reduced=!it.reduced) } }
             }
             if (!look.showStatus) Footnote(R.string.status_hint)
             Section(R.string.device_controls) {
@@ -212,8 +215,10 @@ private fun DividerLine() = Spacer(Modifier.padding(start=52.dp).fillMaxWidth().
 @Composable
 private fun Setting(label: Int, selected: Boolean? = null, icon: @Composable () -> Unit = { SettingMark(label) },
                     onTap: () -> Unit) {
-    val click = if (selected == null) Modifier.clickable(role=Role.Button,onClick=onTap)
-        else Modifier.toggleable(selected,role=Role.Switch) { onTap() }
+    val ui=LocalSession.current
+    val invoke = { if (ui.panel==Panel.Settings) onTap() }
+    val click = if (selected == null) Modifier.clickable(role=Role.Button,onClick=invoke)
+        else Modifier.toggleable(selected,role=Role.Switch) { invoke() }
     Row(Modifier.fillMaxWidth().then(click).heightIn(min=52.dp).padding(horizontal=14.dp,vertical=9.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(26.dp),contentAlignment=Alignment.Center) { icon() }
@@ -312,6 +317,7 @@ private fun SettingMark(label: Int) {
 @Composable
 private fun PrivacyControls(ui: Session, look: Look) {
     val model=ui.model
+    fun update(change: (Look) -> Look) = model.privacy(change(ui.home.look))
     val accent=LocalPalette.current.accent
     var names by remember { mutableStateOf<Set<String>?>(null) }
     var checked by remember { mutableStateOf(false) }
@@ -352,15 +358,15 @@ private fun PrivacyControls(ui: Session, look: Look) {
         }
     }
     Section(R.string.appearance) {
-        Setting(R.string.protect_photos,look.protectPhotos) { model.privacy(look.copy(protectPhotos=!look.protectPhotos)) }
+        Setting(R.string.protect_photos,look.protectPhotos) { update { it.copy(protectPhotos=!it.protectPhotos) } }
     }
     Footnote(R.string.protect_hint)
     Section(R.string.search) {
-        Setting(R.string.hide_before_typing,look.hideBeforeTyping) { model.privacy(look.copy(hideBeforeTyping=!look.hideBeforeTyping)) }
+        Setting(R.string.hide_before_typing,look.hideBeforeTyping) { update { it.copy(hideBeforeTyping=!it.hideBeforeTyping) } }
     }
     Footnote(R.string.query_hint)
     Section(R.string.home_options) {
-        Setting(R.string.drag_only_editing,look.dragOnlyEditing) { model.privacy(look.copy(dragOnlyEditing=!look.dragOnlyEditing)) }
+        Setting(R.string.drag_only_editing,look.dragOnlyEditing) { update { it.copy(dragOnlyEditing=!it.dragOnlyEditing) } }
     }
     Footnote(R.string.drag_only_hint)
     Footnote(R.string.access_info)

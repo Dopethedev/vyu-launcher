@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.*
 import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.stringResource
@@ -64,7 +65,13 @@ fun Library() {
     }
     // A retained library must not resize its grid for the Home keyboard.
     val reserved=keyboardSpace(ui.libraryQuery)
-    Column(Modifier.fillMaxSize().padding(bottom=if(ui.libraryQuery) reserved else 0.dp).padding(horizontal=20.dp)) {
+    // The category lives inside Library, outside the main panel stack.
+    // Keep the underlying shortcuts drawn but out of accessibility traversal.
+    val category=ui.category
+    val access=if(category!=null) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+    Column(Modifier.fillMaxSize().then(access).focusProperties {
+        onEnter={ if(category!=null) cancelFocusChange() }
+    }.focusGroup().padding(bottom=if(ui.libraryQuery) reserved else 0.dp).padding(horizontal=20.dp)) {
         if(ui.libraryQuery) {
             SearchField(ui.panel==Panel.None,library=true)
             Results()
@@ -135,17 +142,23 @@ fun Library() {
             }
         }
     }
-    val category=ui.category
     if(category!=null) {
         val list=groups.find { it.key==category }?.value.orEmpty()
+        val done=remember { FocusRequester() }
+        val inputMode=LocalInputModeManager.current
+        LaunchedEffect(category) {
+            if(inputMode.inputMode==InputMode.Keyboard) done.requestFocus()
+        }
         Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)).clickable(interactionSource=null,indication=null) {
             ui.category=null
         },contentAlignment=Alignment.Center) {
             Glass(Modifier.padding(24.dp).fillMaxWidth().fillMaxHeight(.74f),dense=true) {
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-                        Text(category,Modifier.weight(1f),fontSize=20.sp,fontWeight=FontWeight.SemiBold)
-                        TextButton(onClick={ ui.category=null }) { Text(stringResource(R.string.done)) }
+                        Text(category,Modifier.weight(1f).semantics { heading() },fontSize=20.sp,fontWeight=FontWeight.SemiBold)
+                        TextButton(onClick={ ui.category=null },modifier=Modifier.focusRequester(done)) {
+                            Text(stringResource(R.string.done))
+                        }
                     }
                     LazyColumn {
                         items(list,key={it.id}) { app -> ResultRow(app) }
@@ -190,7 +203,7 @@ fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
         }
     }
     val access=if(!open) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
-    Box(Modifier.fillMaxSize().then(access).focusProperties {
+    Box(Modifier.fillMaxSize().then(access).guardOverlay(Panel.Search) { ui.panel==Panel.Search }.focusProperties {
         onEnter={ if(!open) cancelFocusChange() }
     }.focusGroup()) {
         Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { ui.search(false) })
@@ -307,10 +320,7 @@ private fun ResultRow(app:App) {
         Box(Modifier.onPlaced { anchor.position=it }) { ArtworkIcon(app,46.dp) }
         Text(app.label,Modifier.weight(1f).padding(horizontal=14.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
         Box(Modifier.size(48.dp).clip(CircleShape).clickable {
-            if(canAdd) {
-                ui.change(ui.home.add(app.id))
-                ui.model.message(R.string.added)
-            } else ui.popup(app.id)
+            if(canAdd) ui.addShortcut(app) else ui.popup(app.id)
         }.semantics { contentDescription=action },contentAlignment=Alignment.Center) {
             Text(if(canAdd)"+" else "•••",fontSize=if(canAdd)25.sp else 14.sp,color=LocalPalette.current.accent)
         }

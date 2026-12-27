@@ -1,0 +1,146 @@
+package dev.vyu.launcher
+
+import android.content.Intent
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
+import androidx.test.uiautomator.Configurator
+import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+
+/** Same portrait emulator and empty long-press area as LauncherTest. */
+class EditorRegressionTest {
+    private val instrumentation=InstrumentationRegistry.getInstrumentation()
+    private val context=instrumentation.targetContext
+    private val device=UiDevice.getInstance(instrumentation)
+    private lateinit var activity:MainActivity
+    private lateinit var model:Model
+
+    private fun visible(id:Int)=requireNotNull(device.wait(
+        Until.findObject(By.text(context.getString(id))),7000
+    )) { "Missing ${context.getString(id)}" }
+
+    @Before fun startPreview() {
+        Configurator.getInstance().waitForIdleTimeout=1000
+        activity=instrumentation.startActivitySync(Intent(Intent.ACTION_MAIN)
+            .setClass(context,MainActivity::class.java)
+            .addCategory(Intent.CATEGORY_LAUNCHER)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as MainActivity
+        visible(R.string.search)
+        instrumentation.runOnMainSync { model=ViewModelProvider(activity)[Model::class.java] }
+    }
+
+    private fun enterEdit() {
+        val x=device.displayWidth/2
+        val y=device.displayHeight*7/10
+        assertTrue(device.swipe(x,y,x,y,175))
+        visible(R.string.customize)
+    }
+
+    @Test fun undoAfterWarmupOpensTheRestoredCollection() {
+        val original=requireNotNull(model.layout)
+        val group=Preset.entries.firstOrNull { it.wall==original.look.wall }?.group ?: ThemeGroup.Studio
+        val other=if(group==ThemeGroup.Studio) Preset.Orbit else Preset.Echo
+        instrumentation.runOnMainSync { model.save(original.copy(look=other.applyTo(original.look))) }
+        try {
+            enterEdit()
+            // Let the slot finish precomposition and premeasurement before Undo.
+            Thread.sleep(2000)
+        } finally {
+            instrumentation.runOnMainSync { model.undo() }
+        }
+        assertEquals(original,model.layout)
+        visible(R.string.customize).click()
+        visible(Preset.entries.first { it.group==group }.label)
+        visible(R.string.cancel).click()
+        visible(R.string.customize)
+        device.pressBack()
+        visible(R.string.search)
+        assertEquals(original,model.layout)
+    }
+
+    @Test fun folderExitReleasesHomeForTheNextTap() {
+        val original=requireNotNull(model.layout)
+        val dock=original.slots.take(DOCK).filterNotNull().filter { it.id in model.catalog.byId }
+        val folderName="Vyu regression fixture"
+        val grouped=original.move(dock[1].id,original.find(dock[0].id),true,folderName)
+        instrumentation.runOnMainSync { model.save(grouped,false) }
+        try {
+            val folder=By.pkg(context.packageName).desc(folderName)
+            val title=By.pkg(context.packageName).desc(context.getString(R.string.rename))
+            repeat(2) {
+                requireNotNull(device.wait(Until.findObject(folder),4000)).click()
+                requireNotNull(device.wait(Until.findObject(title),4000))
+                Thread.sleep(420)
+                device.pressBack()
+                assertTrue(device.wait(Until.gone(title),4000))
+                visible(R.string.search)
+                Thread.sleep(450)
+                assertEquals(grouped,model.layout)
+            }
+        } finally {
+            instrumentation.runOnMainSync { model.save(original,false) }
+        }
+    }
+
+    @Test fun releasingRemoveAfterBackKeepsTheShortcut() {
+        val original=requireNotNull(model.layout)
+        val first=original.slots.take(DOCK).filterNotNull().first { it.id in model.catalog.byId }
+        val label=model.catalog.byId.getValue(first.id).label
+        val icon=requireNotNull(device.wait(Until.findObject(
+            By.pkg(context.packageName).desc(label)),5000))
+        val center=icon.visibleCenter
+        assertTrue(device.swipe(center.x,center.y,center.x,center.y,180))
+        visible(R.string.remove)
+        Thread.sleep(500)
+        val button=visible(R.string.remove).visibleCenter
+        instrumentation.runOnMainSync {
+            val start=SystemClock.uptimeMillis()
+            fun send(action:Int,elapsed:Long) {
+                val event=MotionEvent.obtain(start,start+elapsed,action,
+                    button.x.toFloat(),button.y.toFloat(),0)
+                event.source=InputDevice.SOURCE_TOUCHSCREEN
+                try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN,0)
+            activity.onBackPressedDispatcher.onBackPressed()
+            send(MotionEvent.ACTION_UP,40)
+        }
+        visible(R.string.search)
+        assertEquals(original,model.layout)
+    }
+
+    @Test fun backThenImmediateDragCannotMoveShortcutsThroughTheClosingSheet() {
+        val original=requireNotNull(model.layout)
+        enterEdit()
+        visible(R.string.customize).click()
+        visible(R.string.preview_theme)
+        Thread.sleep(500)
+        // Dispatch in the same main-loop turn so the exit cannot finish
+        // before the pointer lands, even with system animations off.
+        instrumentation.runOnMainSync {
+            activity.onBackPressedDispatcher.onBackPressed()
+            val start=SystemClock.uptimeMillis()
+            val root=activity.window.decorView
+            fun send(action:Int,x:Float,elapsed:Long) {
+                val event=MotionEvent.obtain(start,start+elapsed,action,x*root.width,root.height*.09f,0)
+                event.source=InputDevice.SOURCE_TOUCHSCREEN
+                try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN,.19f,0)
+            send(MotionEvent.ACTION_MOVE,.27f,10)
+            send(MotionEvent.ACTION_MOVE,.40f,20)
+            send(MotionEvent.ACTION_UP,.40f,30)
+        }
+        visible(R.string.customize)
+        assertEquals(original,model.layout)
+        device.pressBack()
+        visible(R.string.search)
+    }
+}

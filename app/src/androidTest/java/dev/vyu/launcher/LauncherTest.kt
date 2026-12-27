@@ -52,6 +52,45 @@ class LauncherTest {
         waitFor(text(R.string.search))
     }
 
+    @Test fun idleSearchStaysHiddenUntilTapped() {
+        val field=By.pkg(context.packageName).clazz("android.widget.EditText")
+        // Allow the optional idle preparation to run before the first tap.
+        Thread.sleep(2300)
+        assertFalse(device.hasObject(field))
+        assertFalse(device.hasObject(text(R.string.cancel)))
+        waitFor(text(R.string.search)).click()
+        val input=waitFor(field)
+        assertEquals(1,device.findObjects(field).size)
+        input.text="__vyu_immediate_search_84193__"
+        waitFor(text(R.string.no_results))
+        waitFor(text(R.string.cancel)).click()
+        assertTrue(device.wait(Until.gone(field),4000))
+        waitFor(text(R.string.search))
+        pause()
+        waitFor(text(R.string.search)).click()
+        assertTrue(waitFor(field).text.orEmpty().isEmpty())
+        waitFor(text(R.string.cancel)).click()
+        assertTrue(device.wait(Until.gone(field),4000))
+    }
+
+    @Test fun libraryCategoryHidesUnderlyingControls() {
+        val width=device.displayWidth
+        val y=device.displayHeight*6/10
+        device.swipe(width*9/10,y,width/10,y,20)
+        waitFor(text(R.string.library))
+        pause()
+        val other=By.pkg(context.packageName).desc(context.getString(R.string.other))
+        // The stock emulator images group at least five apps under Other.
+        // Smaller inventories have no overflow tile to open.
+        org.junit.Assume.assumeTrue("No visible Other overflow",device.hasObject(other))
+        waitFor(other).click()
+        waitFor(text(R.string.done))
+        assertTrue(device.wait(Until.gone(text(R.string.library)),3000))
+        assertFalse(device.hasObject(By.desc(context.getString(R.string.settings))))
+        waitFor(text(R.string.done)).click()
+        waitFor(text(R.string.library))
+    }
+
     @Test fun libraryAndBack() {
         val width=device.displayWidth
         val y=device.displayHeight*6/10

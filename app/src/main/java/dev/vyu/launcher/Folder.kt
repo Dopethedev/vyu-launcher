@@ -24,20 +24,19 @@ import kotlinx.coroutines.launch
 @Composable
 fun FolderLayer() {
     val ui=LocalSession.current
-    var retained by remember { mutableStateOf<Tile?>(null) }
     val progress=remember { Animatable(0f) }
     val folder=ui.folder
     LaunchedEffect(folder?.id) {
         if(folder!=null) {
-            retained=folder
+            ui.retainedFolder=folder
             progress.animateTo(1f,Design.expand)
         } else {
             progress.animateTo(0f,Design.settle)
-            retained=null
+            ui.retainedFolder=null
         }
     }
-    if(folder!=null && folder!=retained) SideEffect { retained=folder }
-    val tile=folder ?: retained ?: return
+    if(folder!=null && folder!=ui.retainedFolder) SideEffect { ui.retainedFolder=folder }
+    val tile=folder ?: ui.retainedFolder ?: return
     val phase=progress.asState()
     val source=ui.folderBounds
     val scope=rememberCoroutineScope()
@@ -55,7 +54,9 @@ fun FolderLayer() {
         commit()
         ui.folder=null
     }
-    BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+    val exit=if (folder==null) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+    BoxWithConstraints(Modifier.fillMaxSize().then(exit)
+        .guardOverlay(tile.id) { ui.folder?.id==tile.id && ui.panel==Panel.None },contentAlignment=Alignment.Center) {
         val side=minOf(380.dp,maxWidth-44.dp,maxHeight-78.dp).coerceAtLeast(188.dp)
         var center by remember { mutableStateOf(Offset.Zero) }
         val px=with(LocalDensity.current){ side.toPx() }
@@ -114,7 +115,6 @@ fun FolderLayer() {
                     }
                 }
             }
-            if(folder==null) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { })
             if(pager.pageCount>1) Row(Modifier.align(Alignment.BottomCenter).padding(bottom=9.dp),
                 horizontalArrangement=Arrangement.spacedBy(9.dp)) {
                 repeat(pager.pageCount) { index ->
@@ -123,5 +123,8 @@ fun FolderLayer() {
                 }
             }
         }
+        // Block new taps on the title, page controls and background as one
+        // unit. An in-flight drag still belongs to the original Home pointer.
+        if (folder==null) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { })
     }
 }
