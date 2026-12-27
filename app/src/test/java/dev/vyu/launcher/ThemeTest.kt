@@ -61,6 +61,34 @@ class ThemeTest {
         }
     }
 
+    @Test fun studioInkSurvivesWallpaperOnlyAndUndo() {
+        val original=Layout(listOf(Tile("a"),null,null,null),Look(style=Finish.Clear))
+        val studio=Preset.entries.filter { it.group==ThemeGroup.Studio }
+        assertEquals(4,studio.size)
+        assertEquals(4,studio.map { it.plate?.radius }.distinct().size)
+        for(preset in studio) {
+            val chosen=preset.applyTo(original.look)
+            assertNotNull(preset.plate)
+            assertEquals(preset.plate,chosen.plate)
+            assertFalse(preset.matches(chosen.copy(iconSet="")))
+            assertNull(chosen.copy(style=Finish.Clear).plate)
+            assertNull(Preset.Volt.applyTo(chosen).plate)
+            val photo=original.copy(look=chosen.copy(wall="sky-a.jpg"))
+            val bytes=ByteArrayOutputStream()
+            photo.encode(DataOutputStream(bytes))
+            val stream=DataInputStream(bytes.toByteArray().inputStream())
+            assertEquals(6,stream.readInt())
+            val restored=Layout.decode(DataInputStream(bytes.toByteArray().inputStream()))
+            assertEquals(photo,restored)
+            assertEquals(preset.plate,restored.look.plate)
+            val history=History()
+            history.record(original)
+            history.record(restored)
+            assertEquals(photo,history.undo())
+            assertEquals(original,history.undo())
+        }
+    }
+
     @Test fun customValuesDoNotFalselySelectPreset() {
         val base=Look()
         assertTrue(Preset.Tide.matches(base))

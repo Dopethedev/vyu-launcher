@@ -72,7 +72,7 @@ internal fun WarmThemeCards(ui: Session) {
     val group by remember(ui) {
         derivedStateOf {
             if (ui.editing && ui.panel == Panel.None && ui.drag == null && !ui.pager.isScrollInProgress) {
-                Preset.entries.firstOrNull { it.wall == ui.home.look.wall }?.group ?: ThemeGroup.Heroes
+                Preset.entries.firstOrNull { it.wall == ui.home.look.wall }?.group ?: ThemeGroup.Studio
             } else null
         }
     }

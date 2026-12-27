@@ -53,10 +53,10 @@ private suspend fun builtIn(context: Context, canvas: Canvas, preset: Preset) {
     }
 }
 
-// Fixed nodpi artwork only. Ten 216 x 324 cards take 2.67 MiB in total.
+// Fixed nodpi artwork only. Fourteen 216 x 324 cards take 3.74 MiB in total.
 // Hand the worker back after each card so a new Home render waits for at
 // most one in-flight decode, even if a whole collection is being warmed.
-private val cards = LruCache<Preset,Bitmap>(10)
+private val cards = LruCache<Preset,Bitmap>(Preset.entries.size)
 internal fun cachedThumbnail(preset: Preset): Bitmap? = cards.get(preset)
 
 internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withContext(renderWorker) {
@@ -149,7 +149,8 @@ private suspend fun render(context: Context,key: String,width: Int,height: Int,f
     soft.setPixels(pixels,0,sw,0,0,sw,sh)
     // Keep the soft glass and dimmed transition samples in their original
     // colors. Apply the static readability shade once, off the frame path.
-    val shaded=bright || photo!=null
+    val paper=key==Preset.Koi.wall
+    val shaded=(bright && !paper) || photo!=null
     if (shaded) {
         val brush=Paint().apply {
             shader=LinearGradient(0f,0f,0f,h.toFloat(),
@@ -163,7 +164,7 @@ private suspend fun render(context: Context,key: String,width: Int,height: Int,f
     // a full-screen blend during every library and search transition.
     val dim=soft.copy(Bitmap.Config.ARGB_8888,true)
     val shade=Preset.forWall(key).shade
-    Canvas(dim).drawColor(Color.argb(107, (shade.red*255).roundToInt(),
+    Canvas(dim).drawColor(Color.argb(if(paper) 190 else 107, (shade.red*255).roundToInt(),
         (shade.green*255).roundToInt(), (shade.blue*255).roundToInt()))
     job.ensureActive()
     val lens=if (Build.VERSION.SDK_INT>=33) runCatching { Lens(soft,full,width,height,shaded) }.getOrNull() else null

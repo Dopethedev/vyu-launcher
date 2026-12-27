@@ -70,6 +70,8 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         val waiting=wall!=null && wall?.key!=requested.wall
         val look=if(waiting) displayed else requested
         if(!waiting) SideEffect { displayed=requested }
+        val paper=wall?.key==Preset.Koi.wall
+        if(paper) PaperSystemBars(activity,ui)
         var lastHome by remember { mutableIntStateOf(homeSequence) }
         LaunchedEffect(homeSequence) {
             if(lastHome!=homeSequence) { ui.home(); lastHome=homeSequence }
@@ -87,6 +89,7 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         val saved=rememberSettledTheme(layout.look,wall)
 
         CompositionLocalProvider(LocalSession provides ui, LocalWall provides wall, LocalStatus provides status,
+            LocalPrint provides printFor(look.wall), LocalPlate provides look.plate,
             LocalPalette provides Preset.forWall(look.wall), LocalIconFinish provides rememberIconFinish(look),
             LocalControls provides Controls(look.large, requested.showStatus, requested.chargeAnimation, requested.hideBeforeTyping),
             LocalReducedGlass provides look.reduced,
@@ -259,7 +262,7 @@ private fun rememberSettledTheme(look:Look,wall:Wallpaper?):SettledAppearance {
 @Composable
 private fun SettledTheme(saved:SettledAppearance,content:@Composable ()->Unit) {
     val look=saved.look
-    CompositionLocalProvider(LocalWall provides saved.wall, LocalIconFinish provides rememberIconFinish(look),
+    CompositionLocalProvider(LocalWall provides saved.wall, LocalPlate provides look.plate, LocalIconFinish provides rememberIconFinish(look),
         LocalReducedGlass provides look.reduced, LocalGlassOpacity provides look.opacity/100f,
         LocalPalette provides Preset.forWall(look.wall),content=content)
 }
@@ -331,6 +334,24 @@ private fun Backdrop(wall:Wallpaper?,guard:ScreenGuard,protect:Boolean) {
         if(second==null) drawRect(Color(0xff15224e)) else {
             if(first!=null) drawImage(first,dstSize=target)
             drawImage(second,dstSize=target,alpha=if(first==null) 1f else mix.value)
+        }
+    }
+}
+
+// Let Android draw its own indicators with dark ink on the light print.
+@Composable
+private fun PaperSystemBars(activity:android.app.Activity, ui:Session) {
+    val bars=remember(activity) { androidx.core.view.WindowCompat.getInsetsController(activity.window,activity.window.decorView) }
+    val home by remember(ui) { derivedStateOf {
+        ui.folder==null && ui.pager.currentPage<ui.pages && ui.progress<.5f
+    } }
+    val bottom=home
+    DisposableEffect(bars,home,bottom) {
+        bars.isAppearanceLightStatusBars=home
+        bars.isAppearanceLightNavigationBars=bottom
+        onDispose {
+            bars.isAppearanceLightStatusBars=false
+            bars.isAppearanceLightNavigationBars=false
         }
     }
 }
@@ -513,4 +534,7 @@ private fun DragLayer(width:Int) {
 }
 
 @Composable
-private fun wallNeedsContrast() = LocalWall.current?.let { it.bright || it.isPhoto }==true
+// The orange bend in Apex crosses Search even though most of the print is dark.
+private fun wallNeedsContrast() = LocalWall.current?.let {
+    it.bright || it.isPhoto || it.key==Preset.Apex.wall
+}==true

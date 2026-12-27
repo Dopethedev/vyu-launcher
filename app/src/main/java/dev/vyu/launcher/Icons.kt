@@ -24,6 +24,17 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
 import java.util.Date
 
+// Restrict caption invalidation to changes in background contrast.
+internal enum class Print { Regular, Dark, Paper }
+internal fun printFor(wall:String)=when {
+    wall==Preset.Koi.wall -> Print.Paper
+    Preset.forWall(wall).group==ThemeGroup.Studio -> Print.Dark
+    else -> Print.Regular
+}
+internal val LocalPrint=compositionLocalOf { Print.Regular }
+internal val LocalPlate=compositionLocalOf<Plate?> { null }
+private val Plate.shape get()=RoundedCornerShape(radius)
+
 private val MiniMask=RoundedCornerShape(29)
 private val mask=GenericShape { s,_ ->
     val w=s.width
@@ -38,9 +49,10 @@ private val mask=GenericShape { s,_ ->
 
 @Composable
 fun PressHint(ui:Session) {
+    val shape=LocalPlate.current?.shape ?: mask
     Spacer(Modifier.fillMaxSize().graphicsLayer {}.drawWithCache {
         val bounds=ui.pressHint
-        val outline=bounds?.let { mask.createOutline(it.size,layoutDirection,this) }
+        val outline=bounds?.let { shape.createOutline(it.size,layoutDirection,this) }
         onDrawBehind {
             if(bounds!=null && outline!=null) translate(bounds.left,bounds.top) {
                 drawOutline(outline,Color.Black.copy(alpha=ui.hintAlpha))
@@ -61,12 +73,13 @@ fun Magnifier(size:Dp) {
 
 // One paint set per finish, shared by Home, miniatures, Library and Search.
 // The only per-app variation is contrast extraction for two-tone legacy art.
-internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:Int) {
-    private val ink=if(style==Finish.Tinted) Color.hsv(hue.toFloat(),.74f,1f) else Color.White
+internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:Int, plate:Plate?) {
+    val matte=plate!=null
+    private val ink=plate?.ink ?: if(style==Finish.Tinted) Color.hsv(hue.toFloat(),.74f,1f) else Color.White
     val base=when(style) {
         Finish.Dark -> Color(0xff181a22)
         Finish.Clear -> if(reduced) Color(0xff283552) else Color(0x40102244)
-        Finish.Tinted -> Color.hsv(hue.toFloat(),.23f,.145f)
+        Finish.Tinted -> plate?.paper ?: Color.hsv(hue.toFloat(),.23f,.145f)
         Finish.Default -> Color.Transparent
     }
     val glass=Color(0xff061129).copy(alpha=opacity/100f*.60f)
@@ -81,9 +94,11 @@ internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:In
                 for(k in 0..2) m[5*i+k]-=.17f
                 m[5*i+4]=14f
             } else {
-                val channel=when(i) { 0 -> ink.red; 1 -> ink.green; else -> ink.blue }
+                // Preserve tonal detail even on reversed (dark-on-light) plates.
+                val paper=if(!matte) 0f else when(i) { 0 -> base.red; 1 -> base.green; else -> base.blue }
+                val channel=-paper + when(i) { 0 -> ink.red; 1 -> ink.green; else -> ink.blue }
                 m[5*i]=.22f*channel; m[5*i+1]=.67f*channel; m[5*i+2]=.11f*channel
-                m[5*i+4]=if(clear) 30f else 8f
+                m[5*i+4]=if(matte) 255f*paper else if(clear) 30f else 8f
             }
         }
         m[18]=if(clear).82f else 1f
@@ -119,23 +134,24 @@ internal fun rememberIconFinish(look:Look):State<IconFinish> {
     val hue=if(style==Finish.Tinted) look.hue else 0
     val reduced=style==Finish.Clear && look.reduced
     val opacity=if(style==Finish.Clear) look.opacity else 0
-    return rememberUpdatedState(remember(style,hue,reduced,opacity) { IconFinish(style,hue,reduced,opacity) })
+    val plate=look.plate
+    return rememberUpdatedState(remember(style,hue,reduced,opacity,plate) { IconFinish(style,hue,reduced,opacity,plate) })
 }
 
 @Composable
-fun ArtworkIcon(app:App?,size:Dp) = ArtworkIcon(app,size,LocalIconFinish.current)
+fun ArtworkIcon(app:App?,size:Dp) = ArtworkIcon(app,size,LocalIconFinish.current,LocalPlate.current)
 
 @Composable
-internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,rememberIconFinish(preview))
+internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,rememberIconFinish(preview),preview.plate)
 
 @Composable
-private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
+private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>, plate:Plate?) {
     val catalog=LocalApps.current
     var art by remember(app,catalog) { mutableStateOf(app?.let(catalog::cached)) }
     if(art==null && app!=null) LaunchedEffect(app,catalog) { art=catalog.icon(app) }
     // A miniature is only 14–24 dp. Use the hardware round-rect path there
     // instead of a separate Bézier clip and border for every child in a folder.
-    val shape=if(edge<30.dp) MiniMask else mask
+    val shape=plate?.shape ?: if(edge<30.dp) MiniMask else mask
     Box(Modifier.size(edge).clip(shape).drawWithCache {
         val artwork=art
         val full=artwork?.full?.asImageBitmap()
@@ -168,7 +184,7 @@ private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
                 drawImage(bitmap,dstOffset=start,dstSize=target,colorFilter=paint.filter(artwork))
                 if(paint.rim) drawOutline(outline,shine,style=rim)
             }
-            drawOutline(outline,border,style=frame)
+            if(!finish.value.matte) drawOutline(outline,border,style=frame)
         }
     }) {
         if(app==null) Text("?",Modifier.align(Alignment.Center),fontWeight=FontWeight.Bold)
@@ -180,7 +196,7 @@ fun Face(tile:Tile,size:Dp) {
     val catalog=LocalInventory.current
     when {
         tile.id==CLOCK -> ClockFace(size)
-        tile.folder -> Glass(Modifier.size(size),size*.29f) {
+        tile.folder -> Glass(Modifier.size(size),size*((LocalPlate.current?.radius ?: 29)/100f)) {
             val count = tile.children.size
             val compact = count <= 4
             val columns = if (compact) 2 else 3
@@ -269,6 +285,7 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
         }.settlingTap(ui.pager,tile.id,open).clickable(interactionSource=null,indication=null,onClick=open),
             contentAlignment=Alignment.Center) {
             val show=!dock && !look.large
+            val shape=LocalPlate.current?.shape ?: mask
             val textHeight=if(show) with(LocalDensity.current) { Design.caption.toDp()*1.4f+4.dp } else 0.dp
             val icon=minOf(if(look.large)Design.large else Design.icon,maxWidth-6.dp,maxHeight-textHeight-3.dp).coerceAtLeast(32.dp)
             Column(Modifier.graphicsLayer {
@@ -283,15 +300,28 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
                     translationY=(1f-phase)*9.dp.toPx()
                 }.onPlaced {
                     anchor.position=it
-                }.shadow(3.dp,mask,clip=false)) {
+                }.shadow(if(LocalPlate.current==null) 3.dp else 1.dp,shape,clip=false)) {
                     Face(tile,icon)
                 }
                 if(show) {
                     Spacer(Modifier.height(4.dp))
-                    Text(title,Modifier.fillMaxWidth().graphicsLayer { alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f) }.clearAndSetSemantics {},textAlign=TextAlign.Center,
+                    val print=if(nested) Print.Regular else LocalPrint.current
+                    val paper=print==Print.Paper
+                    val studio=print!=Print.Regular
+                    val row=(slot-DOCK).mod(ui.capacity)/ui.columns
+                    val view=LocalViewport.current
+                    // The top of each Studio print is quiet. Protect captions
+                    // over the drawing itself on full pages and short screens.
+                    val busy=studio && (row>=3 || view.height<view.width*2)
+                    val backing=if(paper) Color(0xfffaf1df) else Color(0xff090c16)
+                    val caption=Modifier.graphicsLayer {
+                        alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f)
+                    }.clearAndSetSemantics {}
+                    Text(title,if(busy) caption.background(backing.copy(.88f),CircleShape).padding(horizontal=4.dp) else caption,
+                        textAlign=TextAlign.Center, color=if(paper) Color(0xff211c18) else Color.White,
                         fontSize=Design.caption,fontWeight=FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,
-                        style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=Shadow(
-                            Color.Black.copy(.94f),Offset(0f,2f),7f)))
+                        style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=if(paper || busy) null else
+                            Shadow(Color.Black.copy(.94f),Offset(0f,2f),7f)))
                 }
             }
         }

@@ -1,4 +1,9 @@
 <resources>
+    <string name="studio">Studio</string>
+    <string name="himal">Himal</string>
+    <string name="koi">Koi</string>
+    <string name="apex">Apex</string>
+    <string name="echo">Echo</string>
     <string name="heroes">Heroes</string>
     <string name="moods">Moods</string>
     <string name="classics">Classics</string>

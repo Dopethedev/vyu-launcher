@@ -265,7 +265,7 @@ private fun ThemeStrip(look:Look,update:(Look)->Unit) {
     val palette=LocalPalette.current
     var wallpaperOnly by remember { mutableStateOf(false) }
     var group by remember {
-        mutableStateOf(Preset.entries.firstOrNull { it.wall == look.wall }?.group ?: ThemeGroup.Heroes)
+        mutableStateOf(Preset.entries.firstOrNull { it.wall == look.wall }?.group ?: ThemeGroup.Studio)
     }
     val cards=remember(group) { Preset.entries.filter { it.group==group } }
     val images=rememberThemeThumbnails(cards)
@@ -291,12 +291,14 @@ private fun ThemeStrip(look:Look,update:(Look)->Unit) {
             val active=section==group
             val fill=animateColorAsState(if (active) Color.White.copy(.2f) else Color.Transparent,
                 tween(140),label="collection")
-            Box(Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+            // Leave room for the longest tab at 320 dp with enlarged text.
+            val wide=section==ThemeGroup.Classics && androidx.compose.ui.platform.LocalDensity.current.fontScale>1.25f
+            Box(Modifier.weight(if(wide)1.17f else 1f).clip(RoundedCornerShape(16.dp))
                 .selectable(active,role=Role.Tab) { group=section }
                 .heightIn(min=48.dp).padding(vertical=4.dp),contentAlignment=Alignment.Center) {
                 Box(Modifier.matchParentSize().drawBehind { drawRoundRect(fill.value,cornerRadius=CornerRadius(15.dp.toPx())) })
                 Text(stringResource(section.label),Modifier.padding(horizontal=3.dp,vertical=6.dp),
-                    maxLines=1,autoSize=TextAutoSize.StepBased(9.sp,14.sp),
+                    maxLines=1,autoSize=TextAutoSize.StepBased(8.sp,14.sp),
                     fontWeight=if(active) FontWeight.SemiBold else FontWeight.Medium,
                     color=Color.White.copy(if(active)1f else .78f),textAlign=TextAlign.Center)
             }
@@ -468,7 +470,7 @@ private fun IconOptions(look: Look) {
         }
     }
     if(look.style==Finish.Tinted) GlassSlider(look.hue,360,stringResource(R.string.hue),rainbow=true) {
-        ui.draft=look.copy(hue=it)
+        ui.draft=look.copy(hue=it, iconSet="")
     }
     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
         Box(Modifier.weight(1f)) { Line(R.string.labels,!look.large) { ui.draft=look.copy(large=false) } }

@@ -514,6 +514,36 @@ class LauncherTest {
         waitFor(text(R.string.search))
     }
 
+    @Test fun studioPreviewAndWallpaperOnlyPreserveInk() {
+        val original=saved()
+        val x=device.displayWidth/2
+        val y=device.displayHeight*7/10
+        device.swipe(x,y,x,y,176)
+        waitFor(text(R.string.customize)).click()
+        waitFor(text(R.string.studio)).click()
+        for(id in listOf(R.string.himal,R.string.echo,R.string.apex,R.string.koi)) {
+            waitFor(text(id)).click()
+        }
+        pause()
+        waitFor(text(R.string.preview_theme)).click()
+        waitFor(By.desc(context.getString(R.string.back_to_themes)))
+        device.pressBack()
+        waitFor(text(R.string.koi))
+        assertEquals(original,saved())
+        waitFor(text(R.string.wall_only)).click()
+        waitFor(text(R.string.himal)).click()
+        pause()
+        waitFor(text(R.string.done)).click()
+        waitFor(text(R.string.undo))
+        pause()
+        assertEquals(original.copy(look=Preset.Koi.applyTo(original.look).copy(wall="himal")),saved())
+        waitFor(text(R.string.undo)).click()
+        pause()
+        assertEquals(original,saved())
+        device.pressBack()
+        waitFor(text(R.string.search))
+    }
+
     @Test fun inspectThemeAndReturnWithoutLaunchingOrSaving() {
         val original=saved()
         val x=device.displayWidth/2
@@ -533,6 +563,9 @@ class LauncherTest {
         // A tap directly over a Home icon should return to the same sheet.
         device.click(device.displayWidth/8,device.displayHeight/10)
         waitFor(text(R.string.batman))
+        // The original sheet returns from below the display. Its child text
+        // appears in the accessibility tree while tab bounds are still moving.
+        pause()
         assertEquals(context.packageName,device.currentPackageName)
         waitFor(text(R.string.moods)).click()
         for(id in listOf(R.string.glacier,R.string.bloom,R.string.dusk)) {

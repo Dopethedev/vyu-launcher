@@ -208,7 +208,9 @@ fun Glass(
         val stroke=Stroke(Design.rim.dp.toPx()*2)
         val shade=when {
             reduced -> .92f
+            palette==Preset.Koi && dense -> .84f+.10f*opacity
             dense -> .56f+.35f*opacity
+            palette==Preset.Koi -> .67f+.21f*opacity
             wall?.bright==true -> .27f+.48f*opacity
             else -> .025f+.56f*opacity
         }

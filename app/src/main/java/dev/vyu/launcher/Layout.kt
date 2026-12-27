@@ -7,7 +7,7 @@ import java.util.UUID
 
 const val CLOCK = "#clock"
 const val DOCK = 4
-private const val LAYOUT_VERSION = 5
+private const val LAYOUT_VERSION = 6
 
 // The saved slot sequence is independent of the available screen width.
 fun gridColumns(widthDp: Int) = when {
@@ -27,7 +27,7 @@ data class Look(
     val wall: String = "tide", val reduced: Boolean = false, val opacity: Int = 28,
     val showStatus: Boolean = true, val chargeAnimation: Boolean = true,
     val protectPhotos: Boolean = true, val hideBeforeTyping: Boolean = false,
-    val dragOnlyEditing: Boolean = false
+    val dragOnlyEditing: Boolean = false, val iconSet: String = ""
 )
 
 // The first four addresses always belong to the dock. Holes preserve explicit placements.
@@ -115,7 +115,9 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
         return if (tile.id == id && tile.folder && name.isNotBlank()) put(i,tile.copy(title=name.trim().take(48))) else this
     }
     fun encode(out: DataOutputStream) = with(out) {
-        writeInt(LAYOUT_VERSION)
+        // Keep the previous format for every layout that does not use a Studio finish.
+        val studio = look.iconSet.isNotEmpty()
+        writeInt(if (studio) LAYOUT_VERSION else 5)
         writeInt(slots.size)
         for (tile in slots) {
             writeUTF(tile?.id.orEmpty())
@@ -131,6 +133,7 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
         writeUTF(look.wall)
         writeBoolean(look.reduced)
         writeInt(look.opacity)
+        if (studio) writeUTF(look.iconSet)
         writeBoolean(look.showStatus)
         writeBoolean(look.chargeAnimation)
         writeBoolean(look.protectPhotos)
@@ -173,6 +176,9 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
                 wall = readUTF(),
                 reduced = readFlag(),
                 opacity = if (version >= 3) readInt().coerceIn(0,100) else defaults.opacity,
+                iconSet = if (version >= 6) readUTF().also { name ->
+                    require(Preset.entries.any { it.wall == name && it.plate != null })
+                } else "",
                 showStatus = if (version >= 4) readFlag() else defaults.showStatus,
                 chargeAnimation = if (version >= 4) readFlag() else defaults.chargeAnimation,
                 protectPhotos = if (version >= 5) readFlag() else defaults.protectPhotos,

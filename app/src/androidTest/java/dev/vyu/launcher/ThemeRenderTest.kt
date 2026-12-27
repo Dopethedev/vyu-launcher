@@ -39,6 +39,10 @@ class ThemeRenderTest {
         for (preset in Preset.entries) {
             val name = context.getString(preset.label)
             assertTrue(preset.wall, name.isNotBlank() && names.add(name))
+            preset.plate?.let {
+                val contrast = ColorUtils.calculateContrast(it.ink.toArgb(), it.paper.toArgb())
+                assertTrue("Icon contrast on $name is $contrast", contrast >= 4.5)
+            }
             val accent = preset.accent.toArgb()
             val shade = preset.shade.toArgb()
             assertTrue("Accent text on $name", ColorUtils.calculateContrast(accent, shade) >= 4.5)
@@ -94,6 +98,19 @@ class ThemeRenderTest {
             assertTrue("Unrelated preview for $preset", own < 24 * reference.size)
             assertTrue("Mismatched or duplicate preview for $preset",
                 errors.all { (other, error) -> other == preset || own < error })
+        }
+    }
+
+    @Test fun studioCaptionContrastOnPortrait() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        for(preset in Preset.entries.filter { it.group==ThemeGroup.Studio }) {
+            val print=prepare(context, preset.wall, 360,800)
+            val ink=if(preset==Preset.Koi) 0xff211c18.toInt() else Color.WHITE
+            // Three upper text rows with the Android 15 gesture insets.
+            for (start in listOf(99,200,301)) for(y in start..start+16) for(x in 16..344 step 5) {
+                val ratio=ColorUtils.calculateContrast(ink,print.image.getPixel(x,y))
+                assertTrue("$preset at ($x,$y) contrast $ratio", ratio>=4.5)
+            }
         }
     }
 
