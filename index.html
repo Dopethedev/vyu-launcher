@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-scene="aurora">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#040707">
+  <meta name="description" content="Download Vyu 1.11.0-beta, an offline Android home screen with Liquid Glass controls, fourteen built-in themes, quick app search, and local layout backup.">
+  <title>Vyu Launcher — Your phone. Your Vyu.</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/instrument.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/aurora.webp" as="image" fetchpriority="high">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <clipPath id="icon-grid" clipPathUnits="objectBoundingBox">
+      <rect x="0.0399" y="0" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.2899" y="0" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.5399" y="0" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.7899" y="0" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.0399" y=".567" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.2899" y=".567" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.5399" y=".567" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+      <rect x="0.7899" y=".567" width=".1702" height=".337" rx=".05276" ry=".1045"/>
+    </clipPath>
+    <symbol id="vyu" viewBox="0 0 80 78"><path fill="currentColor" transform="translate(-19 -18)" d="M19 28H46L57 70C66 57 80 51 99 49L74 85C69 92.2 63 96 54 96H43Z M94 31A13 13 0 1 1 68 31A13 13 0 1 1 94 31Z"/></symbol>
+    <symbol id="android" viewBox="0 0 24 24"><path d="m5 3.8 2.2 4.1M19 3.8l-2.2 4.1" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.4"/><path fill="currentColor" fill-rule="evenodd" d="M.7 18Q1.4 6.7 12 6.7T23.3 18ZM6.5 14a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2M17.5 14a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6.8 4.9c0-1 .95-1.5 1.8-1l11.2 7.05c.86.54.86 1.56 0 2.1L8.6 20.1c-.85.5-1.8 0-1.8-1Z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path fill="currentColor" d="M6 5q0-1 1-1h2q1 0 1 1v14q0 1-1 1H7q-1 0-1-1Zm8 0q0-1 1-1h2q1 0 1 1v14q0 1-1 1h-2q-1 0-1-1Z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="grid" viewBox="0 0 24 24"><g fill="currentColor"><rect x="2" y="2" width="9" height="9" rx="2.6"/><rect x="2" y="13" width="9" height="9" rx="2.6"/><rect x="13" y="13" width="9" height="9" rx="2.6"/><circle cx="17.5" cy="6.5" r="4.5"/></g></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 18v2h16v-2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="magnify" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2.3"><circle cx="10" cy="10" r="7.3"/><path d="m15 15 6 6" stroke-linecap="round"/></g></symbol>
+    <symbol id="phone" viewBox="0 0 32 32"><path d="M5.5 2Q3 2 3 5.5C3 18 15 29 26 29q3 0 3-2.6v-4.6c0-1-.8-1.55-1.7-1.8l-5.6-1.5q-1.2-.3-2.3.8L17 22Q12.2 19.7 9.6 14L13 11q.6-.7.2-2L11 3.2Q10.6 2 9.2 2Z"/></symbol>
+    <symbol id="chat" viewBox="0 0 32 32"><path d="M16 3C8 3 2 8 2 15c0 4.5 2.2 7.5 5.5 9.8l-2.2 4.7q5.7-.6 8.7-2.9c8.5 1 16-4.2 16-11.6C30 8 24 3 16 3"/></symbol>
+    <symbol id="camera" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M5 7H9l2.4-3h9.2L23 7h4q4 0 4 4v13q0 4-4 4H5q-4 0-4-4V11Q1 7 5 7m11 17a7.2 7.2 0 1 0 0-14.4A7.2 7.2 0 0 0 16 24m10-12a1.4 1.4 0 1 0 0-2.8 1.4 1.4 0 0 0 0 2.8M16 22a5.2 5.2 0 1 0 0-10.4A5.2 5.2 0 0 0 16 22"/></symbol>
+    <symbol id="browser" viewBox="0 0 32 32"><path d="M3.6 9A14 14 0 0 1 28 9H15a7.2 7.2 0 0 0-6.3 6.8ZM15.2 30A14 14 0 0 1 2.8 11L10 23a8 8 0 0 0 9 1.1ZM29 11a14 14 0 0 1-11.7 19L24 18.4a8.3 8.3 0 0 0-2.3-7.4Z"/><circle cx="16" cy="16.7" r="5.7"/></symbol>
+    <symbol id="music" viewBox="0 0 32 32"><path d="m10 7 17-3v19Q27 28 21 28Q17 28 17 24Q17 20 24 20V11L13 13V25Q13 30 7 30Q3 30 3 26Q3 22 10 22Z"/></symbol>
+    <symbol id="photos" viewBox="0 0 32 32"><g><path id="petal" d="M15.3 15V5C15.3 1 10.4.7 8 3.3Q5 6.7 8.3 10Z"/><use href="#petal" transform="rotate(90 16 16)"/><use href="#petal" transform="rotate(180 16 16)"/><use href="#petal" transform="rotate(270 16 16)"/></g></symbol>
+    <symbol id="map" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M16 31C13 26 5 18 5 13A11 11 0 0 1 27 13C27 18 19 26 16 31M16 17A4.5 4.5 0 1 0 16 8A4.5 4.5 0 1 0 16 17"/></symbol>
+    <symbol id="mail" viewBox="0 0 32 32"><path d="M2 7Q2 5 5 5H27Q30 5 30 7L16 17ZM2 10 15 19Q16 20 17 19L30 10V24Q30 27 27 27H5Q2 27 2 24Z"/></symbol>
+    <symbol id="folder" viewBox="0 0 32 32"><path d="M5 5H13L17 9H27Q30 9 30 12V24Q30 27 27 27H5Q2 27 2 24V8Q2 5 5 5Z"/></symbol>
+    <symbol id="settings" viewBox="0 0 32 32"><path fill-rule="evenodd" d="m12.5 2 7 0 .95 3.7 3 1.7 3.5-1.1 3.6 6.1-2.8 2.7v2.7l2.8 2.4-3.6 6.1-3.5-1.2-3 1.9-.95 3h-7l-.95-3-3-1.9-3.5 1.2-3.6-6.1 2.8-2.4v-2.7l-2.8-2.7 3.6-6.1 3.5 1.1 3-1.7ZM16 22a6 6 0 1 0 0-12 6 6 0 0 0 0 12"/></symbol>
+    <symbol id="yt" viewBox="0 0 32 32"><path fill-rule="evenodd" d="M6 6Q16 4.7 26 6Q30 6 30.6 11Q31.6 16 30.6 21Q30 26 26 26Q16 27.3 6 26Q2 26 1.4 21Q.4 16 1.4 11Q2 6 6 6M13 11V21L22 16Z"/></symbol>
+    <symbol id="calendar" viewBox="0 0 32 32"><g stroke="currentColor" stroke-width="2.3" fill="none" stroke-linecap="round"><rect x="3" y="5" width="26" height="24" rx="5"/><path d="M3 12H29M10 2V7M22 2V7"/></g><text x="16" y="25" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor" id="day">17</text></symbol>
+  </svg>
+  <a class="skip" href="#themes">Skip to themes</a>
+  <header class="mast">
+    <div class="wrap bar">
+      <a class="brand" href="#overview" aria-label="Vyu home"><svg aria-hidden="true"><use href="#vyu"/></svg>Vyu</a>
+      <button class="pill top-cta" data-open="beta"><svg aria-hidden="true"><use href="#android"/></svg>Download APK</button>
+      <button class="toggle" aria-expanded="false" aria-controls="navigation" aria-label="Open navigation"><span></span><span></span></button>
+      <nav id="navigation" aria-label="Main">
+        <a href="#overview" aria-current="location">Overview</a>
+        <a href="#themes">Themes</a>
+        <a href="#features">Features</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+    </div>
+    <div class="scrim" aria-hidden="true"></div>
+  </header>
+  <main>
+    <section id="overview" class="hero" aria-labelledby="intro">
+      <div class="landscape" aria-hidden="true">
+        <div class="sky"></div><div class="radiance"><i></i><i></i></div><div class="stars"></div><div class="meteor"></div>
+      </div>
+      <div class="wrap stage">
+        <div class="pitch">
+          <p class="kicker"><span></span>Android launcher</p>
+          <h1 id="intro"><span>Your phone.</span><span>Your <em>Vyu.</em></span></h1>
+          <p class="lede">Glass icons, custom themes, and instant app search. All offline, with no ads or tracking.</p>
+          <div class="actions">
+            <a class="pill primary" href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/Vyu-1.11.0-beta.apk" rel="noopener"><svg aria-hidden="true"><use href="#download"/></svg>Download beta</a>
+            <button class="pill film" data-open="demo"><svg aria-hidden="true"><use href="#play"/></svg>Watch demo</button>
+          </div>
+        </div>
+        <div class="showcase" role="group" aria-label="Interactive home screen preview">
+          <div class="float">
+            <div class="device" role="img" aria-label="Illustrative Vyu home screen on an Android phone with a custom northern lights wallpaper">
+              <div class="side-keys"></div>
+              <div class="screen" aria-hidden="true">
+                <div class="paper aurora current"></div>
+                <div class="camera"></div>
+                <div class="status"><span>9:41</span>
+                  <svg viewBox="0 0 74 14" fill="currentColor"><path d="M1 13V10H4V13ZM6 13V7H9V13ZM11 13V4H14V13ZM16 13V1H19V13Z"/><path d="M23 4Q32-3.3 41 4L39 6Q32 .7 25 6ZM26 7.3Q32 2 38 7.3L36 9.4Q32 6 28 9.4ZM29 10.4Q32 7.6 35 10.4L32 14Z"/><rect x="46" y="1.5" width="24" height="11" rx="3" fill="none" stroke="currentColor"/><rect x="48" y="3.5" rx="1.5" width="18" height="7"/><path d="M72 5h1.5v4H72Z"/></svg>
+                </div>
+                <div class="clock"><div>09:41</div><span>Monday, June 17</span></div>
+                <div class="apps"></div>
+                <div class="search"><svg><use href="#magnify"/></svg>Search</div>
+                <div class="dock"></div>
+                <i class="gesture"></i>
+                <div class="reflection"></div>
+              </div>
+            </div>
+          </div>
+          <div class="swatches" role="group" aria-label="Preview a theme">
+            <button data-wall="aurora" title="Aurora" aria-label="Aurora wallpaper" aria-pressed="true"><span class="aurora"></span></button>
+            <button data-wall="himal" aria-label="Himal theme" title="Himal" aria-pressed="false"><span class="himal"></span></button>
+            <button data-wall="koi" aria-label="Koi theme" title="Koi" aria-pressed="false"><span class="koi"></span></button>
+            <button data-wall="apex" aria-label="Apex theme" title="Apex" aria-pressed="false"><span class="apex"></span></button>
+            <button data-wall="echo" aria-label="Echo theme" title="Echo" aria-pressed="false"><span class="echo"></span></button>
+          </div>
+          <span class="wall-name" aria-live="polite">Aurora</span>
+        </div>
+        <a class="scroll-tip" href="#themes"><span aria-hidden="true"></span>Scroll to explore</a>
+        <button class="round motion" aria-label="Pause motion" title="Pause motion"><svg aria-hidden="true"><use href="#pause"/></svg></button>
+      </div>
+    </section>
+    <section class="wrap themes chapter" id="themes" aria-labelledby="look-title">
+      <div class="intro reveal">
+        <div><p class="kicker"><span></span>Themes</p><h2 id="look-title">Vyu <em>Studio.</em></h2></div>
+        <div class="views" role="group" aria-label="Gallery view">
+          <button data-view="home" aria-pressed="true">Home screens</button>
+          <button data-view="art" aria-pressed="false">Wallpapers</button>
+        </div>
+      </div>
+      <div class="looks reveal">
+        <button class="look" data-look="himal" style="--tone:#91c8ff"><i class="print"><img decoding="async" src="assets/himal-thumb.webp" width="1080" height="2400" alt="Ice blue tiles and a sunlit Himalayan ridge in deep blue ink"></i><span>Himal</span><small>Woodcut peaks</small></button>
+        <button class="look" data-look="koi" style="--tone:#ffbf95"><i class="print"><img decoding="async" src="assets/koi-thumb.webp" width="1080" height="2400" alt="Dark round icons above a pair of koi on ivory paper"></i><span>Koi</span><small>Ink on paper</small></button>
+        <button class="look" data-look="apex" style="--tone:#ff9357"><i class="print"><img decoding="async" src="assets/apex-thumb.webp" width="1080" height="2400" alt="Orange icons and a banked racing stripe on graphite"></i><span>Apex</span><small>Racing stripes</small></button>
+        <button class="look" data-look="echo" style="--tone:#d9baff"><i class="print"><img decoding="async" src="assets/echo-thumb.webp" width="1080" height="2400" alt="Lilac buttons above an etched loop of fine lines"></i><span>Echo</span><small>Etched light</small></button>
+      </div>
+      <button class="text-button" data-open="demo"><svg aria-hidden="true"><use href="#play"/></svg>See how to switch themes</button>
+    </section>
+    <section class="features chapter" id="features" aria-labelledby="feature-title">
+      <div class="wrap split">
+        <div class="explain reveal">
+          <p class="kicker"><span></span>Features</p>
+          <h2 id="feature-title">Less <em>digging.</em></h2>
+          <div class="tabs" role="group" aria-label="Launcher features">
+            <button data-shot="organizer" aria-pressed="true"><strong>Organize Home</strong><b aria-hidden="true">Home</b><span>Choose your everyday apps and review suggested folders before you apply them.</span></button>
+            <button data-shot="search" aria-pressed="false"><strong>Quick search</strong><b aria-hidden="true">Search</b><span>Pull down on Home and type a few letters to find an app, even offline.</span></button>
+            <button data-shot="library" aria-pressed="false"><strong>App Library</strong><b aria-hidden="true">Library</b><span>Swipe past your last page to browse by category. Apps stay here when you remove a shortcut.</span></button>
+            <button data-shot="customize" aria-pressed="false"><strong>Glass controls</strong><b aria-hidden="true">Glass</b><span>Switch between clear, dark and tinted icons. Adjust the glass opacity or just change the wallpaper.</span></button>
+          </div>
+          <p class="feature-note" aria-live="polite"></p>
+        </div>
+        <figure class="shots reveal"><div class="shot-frame"><img decoding="async" loading="lazy" src="assets/organizer.webp" alt="Organize Home in Vyu showing suggested folders" width="1080" height="2400"></div></figure>
+      </div>
+    </section>
+    <section class="privacy chapter" id="privacy" aria-labelledby="privacy-title">
+      <div class="wrap reveal">
+        <p class="kicker"><span></span>Privacy</p>
+        <h2 id="privacy-title">Your home stays <em>yours.</em></h2>
+        <p>Vyu works offline. The launcher has no internet permission, ads, or tracking. A wallpaper you pick is saved as an encrypted copy on your phone.</p>
+        <button class="pill outline" data-open="permissions">See app permissions</button>
+      </div>
+    </section>
+    <section class="wrap faq chapter" id="faq" aria-label="Frequently asked questions">
+      <div class="reveal"><p class="kicker"><span></span>FAQ</p><h2>Good to <em>know.</em></h2></div>
+      <div class="answers reveal">
+        <details><summary>Where can I download Vyu?</summary><p>Download <a href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/Vyu-1.11.0-beta.apk" rel="noopener">Vyu 1.11.0-beta (APK, 3.6 MB)</a> from <a href="https://github.com/Dopethedev/vyu-launcher/releases/tag/v1.11.0-beta" target="_blank" rel="noopener">GitHub Releases</a>, along with its <a href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/SHA256SUMS.txt" target="_blank" rel="noopener">SHA-256 checksum</a>. There’s no Play Store listing yet. You can also <button data-open="demo">watch the app in action</button> here.</p></details>
+        <details><summary>Will it work on my phone?</summary><p>Vyu targets Android 8.0 and newer (API 26–37). Build 1.11.0-beta is tested on Android 8 and 15 emulators and in place on a 90 Hz Samsung Galaxy M32 (Android 13). Performance varies by device, especially on the first Customize open right after install.</p></details>
+        <details><summary>Does Vyu replace my launcher right away?</summary><p>Opening Vyu lets you preview it. Android asks you to confirm before switching your default Home app. To switch back, open Vyu Settings or Android Settings, then Apps, Default apps, and Home app. You can also export and restore your layout offline using a <code>.vyu</code> backup file.</p></details>
+        <details><summary>Can I use my own wallpaper?</summary><p>Yes. Pick an image with Android’s system picker. You can also use any of the 14 built-in wallpapers with your current icons. Long-press Home, open Customize and select Wallpaper only. The opening northern lights scene is a concept. The four Studio previews show the Android app.</p></details>
+        <details><summary>Does the launcher need my entire photo library?</summary><p>No. Android gives Vyu access to the image you select. Vyu’s screenshot protection applies to its own display of private wallpapers. The original in your gallery is unchanged.</p></details>
+      </div>
+    </section>
+    <p class="notice" role="status"></p>
+  </main>
+  <footer class="wrap">
+    <a class="brand" href="#overview" aria-label="Back to Vyu home"><svg aria-hidden="true"><use href="#vyu"/></svg>Vyu</a>
+    <span>Vyu Launcher · Public beta 1.11.0-beta</span>
+    <div><a href="https://github.com/Dopethedev/vyu-launcher/releases/tag/v1.11.0-beta" target="_blank" rel="noopener">GitHub</a><button data-open="permissions">Permissions</button><button data-open="beta">Download</button></div>
+  </footer>
+  <dialog id="beta" aria-labelledby="beta-title">
+    <button class="round close" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <p class="kicker"><span></span>Vyu 1.11.0-beta</p>
+    <h2 id="beta-title">Public <em>beta.</em></h2>
+    <p>Download the signed Android APK for Android 8.0 and up. Vyu works offline with no ads, no tracking, and local <code>.vyu</code> layout backups.</p>
+    <p>Signed with Vyu’s permanent RSA-4096 release key so future updates install cleanly in place.</p>
+    <div class="dialog-actions">
+      <a class="pill primary" href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/Vyu-1.11.0-beta.apk" rel="noopener"><svg aria-hidden="true"><use href="#download"/></svg>Download APK</a>
+      <a class="pill outline" href="https://github.com/Dopethedev/vyu-launcher/releases/tag/v1.11.0-beta" target="_blank" rel="noopener">Release notes</a>
+    </div>
+    <p class="release-meta">3.6 MB · SHA-256 <code>9b5f4cc3…54d9</code> · <a href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/SHA256SUMS.txt" target="_blank" rel="noopener">SHA256SUMS.txt</a></p>
+  </dialog>
+  <dialog id="demo" class="media" aria-labelledby="demo-title">
+    <button class="round close" aria-label="Close video"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <video aria-describedby="recording" aria-label="Silent recording of the Vyu theme picker" controls playsinline muted preload="none" src="assets/themes.mp4"></video>
+    <div class="caption"><h3 id="demo-title">Vyu themes on Android</h3>
+      <p id="recording">Silent recording from an Android emulator</p>
+      <p class="playback-error" hidden>Playback failed. <a href="assets/themes.mp4" download="Vyu-Studio.mp4">Save the video</a> to watch it on your device.</p>
+    </div>
+  </dialog>
+  <dialog id="gallery" class="media" aria-labelledby="gallery-title">
+    <button class="round close" aria-label="Close theme"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <div class="gallery-frame"><img alt="" width="1080" height="2400" draggable="false"></div>
+    <div class="caption">
+      <div class="art-heading"><h3 id="gallery-title" aria-live="polite">Theme preview</h3>
+        <a class="save-art" download><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v13m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Save wallpaper</a>
+      </div>
+      <div class="gallery-actions"><button data-step="-1" aria-label="Previous theme">Previous</button><button class="compare">Show wallpaper</button><button data-step="1" aria-label="Next theme">Next</button></div>
+    </div>
+    <p class="notice" role="status"></p>
+  </dialog>
+  <dialog id="permissions" aria-labelledby="permissions-title">
+    <button class="round close" aria-label="Close"><svg aria-hidden="true"><use href="#close"/></svg></button>
+    <p class="kicker"><span></span>Vyu 1.11.0-beta</p><h2 id="permissions-title">App <em>permissions.</em></h2>
+    <div class="permissions-copy" tabindex="0" role="region" aria-label="Permission details">
+    <h3>Network status</h3><p>Vyu checks connection status for its Wi-Fi indicator. The app doesn’t request internet access or your location.</p>
+    <h3>Apps and shortcuts</h3><p>Vyu looks up launchable apps for your personal profile so it can show them on Home and in search. AndroidX also declares an app-specific permission to protect internal messages.</p>
+    <h3>Photos and backups</h3><p>Only images or <code>.vyu</code> layout backup files you choose through Android’s system picker are shared with Vyu. The launcher doesn’t request full gallery or storage access.</p>
+    </div>
+  </dialog>
+</body>
+</html>
