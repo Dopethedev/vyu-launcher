@@ -4,9 +4,9 @@
 
 Vyu is an offline Android home screen with a floating glass dock, folders, app search and fourteen built-in themes. Open Vyu to try it before choosing it as the default Home app. Long-press empty space and select **Customize** to preview a theme. **Cancel** restores the saved look.
 
-**Private preview 1.10.1** · Android 8.0 and up · `dev.vyu.launcher`
+**Private preview 1.10.2** · Android 8.0 and up · `dev.vyu.launcher`
 
-This update keeps unrelated Undo actions when an app is uninstalled, blocks taps through closing panels and preserves theme choices during quick edits. Matching full-size Studio artwork now avoids an extra bitmap copy.
+Customize starts preparing the controls when the Edit toolbar appears. The launcher keeps only the saved and active wallpaper choices for reuse and loads the selected thumbnail collection on demand. Monochrome adaptive icon masks use less memory on Android 13 and later.
 
 ## Studio
 
@@ -32,8 +32,14 @@ Keep signing credentials, APKs, raw device logs and screen captures out of Git. 
 
 ## Test status
 
-Version 1.10.1 passed 41 local unit tests and 45 distinct instrumentation checks on each of Android 8 and 15. On Android 15 the Library category check passed separately with the overflow button visible. Both emulators opened the optimized preview. Lint reported 14 warnings and zero errors.
+The 1.10.2 build passed 41 unit tests, 51 Android 15 checks and 50 Android 8 checks. The Android 13+ monochrome test only applies to the newer emulator. On Android 15, the Library category test passed separately with the overflow tile visible. Lint reported zero errors and 14 warnings.
 
-A Galaxy M32 on Android 13 kept its default Home role and all 24 visible app and folder positions through the update. Edit swipes averaged 88.7 FPS. Compared with 1.10.0, the first Search gap improved from 411 to 189 ms, the first Customize gap grew from 244 to 332 ms, and the first four Studio switches averaged 57.1 FPS versus 63.6 previously. These short samples do not establish a sustained frame rate. The 90 Hz smoothness goal remains open. A 120 Hz phone and extended battery testing are still needed.
+On the Android 15 emulator, quick taps of Customize improved from 38.2 to 10.6 ms of UI-thread work in the busiest frame, using the median of four cold-process trials per version. Delayed taps were 10.4 and 11.4 ms respectively. The highest sampled native allocation during seven wallpaper selections dropped from 69.5 to 55.5 MiB. Process memory at startup varied. The first opening still had a long frame. Physical Galaxy M32 performance on this version remains unverified.
+
+The [Customize benchmark](../tools/customize-benchmark.py) uses a disposable English API 35 emulator with the saved Apex theme, a 1080 × 2400 display, 337 dpi and 1.3× text. Keep the grid empty at (520, 1700) with Customize centered near (275, 2079) in Edit. Use the optimized preview APK with the emulator unlocked and the launcher in preview mode. This command restarts Vyu and captures the emulator's Customize view, so use a test layout with sample apps only.
+
+```sh
+python3 tools/customize-benchmark.py emulator-5584 evidence/1.10.2
+```
 
 [Launcher source](../app/src/main/java/dev/vyu/launcher) · [Unit tests](../app/src/test/java/dev/vyu/launcher) · [Theme artwork](../THEME-ART.md) · [Design research](../RESEARCH-1.8.md)

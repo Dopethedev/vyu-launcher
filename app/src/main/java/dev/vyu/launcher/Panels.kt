@@ -50,7 +50,6 @@ fun Panels() {
     LaunchedEffect(active) {
         if(active!=null) {
             ui.retainedPanel=active
-            if(active==Panel.Customize && entry.value==0f) withFrameNanos { }
             entry.animateTo(1f,Design.panel)
         } else if(ui.retainedPanel!=null) {
             entry.animateTo(0f,tween(150,easing=FastOutLinearInEasing))
@@ -63,52 +62,68 @@ fun Panels() {
             PanelContent(ui,panel,entry,maxHeight)
         }
     } else if(ui.editing || panel==Panel.Customize) {
-        CustomizeHost(ui,entry,panel==Panel.Customize)
+        CustomizeHost(ui,entry)
     }
 }
 
-// Prepare the controls in small frame slices while the edit toolbar rests.
-// Precomposed slots are never placed, so they cannot intercept taps or appear
-// in accessibility until Customize is actually open.
+// Opening the sheet should only require a placement pass. Keep the slot
+// content and measure policy stable when the toolbar button is tapped.
 @Composable
-private fun CustomizeHost(ui:Session,entry:Animatable<Float,AnimationVector1D>,visible:Boolean) {
+private fun CustomizeHost(ui:Session,entry:Animatable<Float,AnimationVector1D>) {
     val slots=remember { SubcomposeLayoutState() }
-    // One warm-up per visit to edit mode. A round trip through the library
-    // reuses the slot. After Cancel let the old picker and draft be disposed.
-    var prepared by remember { mutableStateOf(false) }
+    val visible=remember(ui) { derivedStateOf {
+        ui.panel==Panel.Customize || ui.retainedPanel==Panel.Customize
+    } }
+    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
+        val height=maxHeight
+        val content:@Composable ()->Unit={ PanelContent(ui,Panel.Customize,entry,height) }
+        WarmCustomize(ui,slots,visible,constraints,content)
+        SubcomposeLayout(slots,Modifier.fillMaxSize()) { limits ->
+            val sheet=if(visible.value) subcompose(Panel.Customize,content).single().measure(limits) else null
+            layout(limits.maxWidth,limits.maxHeight) { sheet?.place(0,0) }
+        }
+    }
+}
+
+// Work on the same slot that will be displayed. It is never placed, focusable
+// or accessible during preparation. Stop on a swipe, drag or another panel.
+@Composable
+private fun WarmCustomize(
+    ui:Session, slots:SubcomposeLayoutState, visible:State<Boolean>,
+    bounds:Constraints, content:@Composable ()->Unit
+) {
     val available by remember(ui) { derivedStateOf {
         ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
             ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
     } }
-    BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-        val height=maxHeight
-        val bounds=constraints
-        val content:@Composable ()->Unit={ PanelContent(ui,Panel.Customize,entry,height) }
-        LaunchedEffect(available,visible,bounds) {
-            if(visible) prepared=true
-            if(!available || prepared) return@LaunchedEffect
-            delay(620)
-            val work=slots.createPausedPrecomposition(Panel.Customize,content)
-            var applied=false
-            try {
-                while(!work.isComplete) {
-                    withFrameNanos { }
-                    // Cooperatively yield across expensive initial composition.
+    var prepared by remember { mutableStateOf(false) }
+    LaunchedEffect(available,visible.value,bounds) {
+        if(visible.value) prepared=true
+        if(!available || prepared) return@LaunchedEffect
+        // Start just after the toolbar's first frame. Waiting until the end
+        // of the edit cue made quick taps pay for the entire sheet at once.
+        withFrameNanos { }
+        if(visible.value || !available) return@LaunchedEffect
+        val work=slots.createPausedPrecomposition(Panel.Customize,content)
+        var applied=false
+        try {
+            while(!work.isComplete) {
+                withFrameNanos { }
+                if(visible.value || !available) return@LaunchedEffect
+                if(!work.isComplete) {
                     val start=System.nanoTime()
                     work.resume { System.nanoTime()-start>=2_000_000L }
                 }
-                val slot=work.apply()
-                applied=true
-                prepared=true
-                withFrameNanos { }
-                if(available && !visible && slot.placeablesCount>0) slot.premeasure(0,bounds)
-            } finally {
-                if(!applied) work.cancel()
             }
-        }
-        SubcomposeLayout(slots,Modifier.fillMaxSize()) { limits ->
-            val sheet=if(visible) subcompose(Panel.Customize,content).single().measure(limits) else null
-            layout(limits.maxWidth,limits.maxHeight) { sheet?.place(0,0) }
+            val slot=work.apply()
+            applied=true
+            prepared=true
+            withFrameNanos { }
+            if(available && !visible.value && slot.placeablesCount>0) slot.premeasure(0,bounds)
+        } finally {
+            // A tap can arrive between slices. Let subcompose adopt that
+            // partial slot instead of cancelling it just before measurement.
+            if(!applied && !visible.value) work.cancel()
         }
     }
 }

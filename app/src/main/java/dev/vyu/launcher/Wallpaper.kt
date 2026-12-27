@@ -27,6 +27,11 @@ private fun Canvas.cover(image: Bitmap, focusY: Float = .5f) {
     drawBitmap(image, null, RectF(x, y, width - x, y + h), Paint(Paint.FILTER_BITMAP_FLAG))
 }
 
+// The renderer shades the display image in place. Only a private mutable
+// decode of the intended size and format may skip the full-size copy.
+internal fun Bitmap.matchesViewport(w: Int, h: Int) =
+    width == w && height == h && isMutable && config == Bitmap.Config.ARGB_8888 && !hasAlpha()
+
 // Decode the Studio prints straight into their final, mutable image on a
 // matching screen. At 1080 × 2400 this avoids a second 9.89 MiB allocation
 // and a full-screen copy. Other sizes retain the same focal crop.
@@ -44,8 +49,7 @@ private suspend fun builtIn(context: Context, w: Int, h: Int, preset: Preset): B
         }
         val image = BitmapFactory.decodeResource(context.resources, preset.art, options)
         if (image != null) {
-            if (image.width == w && image.height == h && image.isMutable &&
-                image.config == Bitmap.Config.ARGB_8888 && !image.hasAlpha()) return image
+            if (image.matchesViewport(w,h)) return image
             try {
                 currentCoroutineContext().ensureActive()
                 return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {
@@ -64,10 +68,13 @@ private suspend fun builtIn(context: Context, w: Int, h: Int, preset: Preset): B
     }
 }
 
-// Fixed nodpi artwork only. Fourteen 216 x 324 cards take 3.74 MiB in total.
-// Hand the worker back after each card so a new Home render waits for at
-// most one in-flight decode, even if a whole collection is being warmed.
-private val cards = LruCache<Preset,Bitmap>(Preset.entries.size)
+// Keep up to two visited collections. A visible card is also held by its
+// composition, so never recycle pixels on eviction or memory pressure.
+private const val GROUP_SIZE = 4
+private val cards = LruCache<Preset,Bitmap>(GROUP_SIZE * 2)
+internal fun trimThumbnails(clear: Boolean) {
+    if (clear) cards.evictAll() else cards.trimToSize(GROUP_SIZE)
+}
 internal fun cachedThumbnail(preset: Preset): Bitmap? = cards.get(preset)
 
 internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withContext(renderWorker) {
@@ -76,6 +83,8 @@ internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withC
         it.setHasAlpha(false)
         it.prepareToDraw()
         cards.put(preset, it)
+        if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice)
+            trimThumbnails(clear = false)
     }
 }
 
@@ -98,17 +107,21 @@ suspend fun prepare(context: Context,key: String,width: Int,height: Int): Wallpa
         } else null
         if (data==null) null else try {
             job.ensureActive()
-            BitmapFactory.decodeByteArray(data,0,data.size)
+            BitmapFactory.decodeByteArray(data,0,data.size,BitmapFactory.Options().apply {
+                inMutable = true
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            })
         } finally {
             data.fill(0)
         }
     } else null
-    val full = if (photo != null) {
+    val full = if (photo == null) builtIn(context,w,h,Preset.forWall(key))
+    else if (photo.matchesViewport(w,h)) photo else {
         try {
             job.ensureActive()
             Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also { Canvas(it).cover(photo) }
         } finally { photo.recycle() }
-    } else builtIn(context,w,h,Preset.forWall(key))
+    }
     try {
         job.ensureActive()
         render(key,width,height,full,photo!=null)

@@ -12,6 +12,73 @@ import org.junit.Test
 import java.io.File
 
 class WallpaperTest {
+    @Test fun savedWallpaperSurvivesPreviewWithoutRetainingOlderChoices() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val index=PreviewWalls()
+        val original=prepare(context,"tide",180,400)
+        val choice=prepare(context,"dawn",180,400)
+        val alternate=prepare(context,"orbit",180,400)
+        index.publish("tide","tide",original)
+        index.publish("tide","dawn",choice)
+        index.trim("tide","orbit",true)
+        assertNull(index["dawn"])
+        index.publish("tide","orbit",alternate)
+        assertSame(alternate,index["orbit"])
+        index.trim("tide","tide",false)
+        assertSame(original,index["tide"])
+        assertNull(index["orbit"])
+        // Committing changes which image must remain available for Cancel.
+        index.publish("tide","dawn",choice)
+        index.trim("dawn","dawn",false)
+        index.publish("dawn","orbit",alternate)
+        assertNull(index["tide"])
+        assertSame(choice,index["dawn"])
+        // The outgoing layer may still be on screen while it fades.
+        assertFalse(original.image.isRecycled)
+        val missing="sky-${java.util.UUID.randomUUID()}.jpg"
+        index.publish("dawn",missing,prepare(context,missing,180,400))
+        assertNull(index[missing])
+    }
+
+    @Test fun exactPhotoSizeKeepsAnOpaqueLiveImageAndUnshadedGlass() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val white=Bitmap.createBitmap(360,800,Bitmap.Config.ARGB_8888)
+        white.eraseColor(Color.WHITE)
+        val bytes=java.io.ByteArrayOutputStream().use {
+            white.compress(Bitmap.CompressFormat.JPEG,95,it)
+            it.toByteArray()
+        }
+        white.recycle()
+        val name=requireNotNull(storePhoto(context) { bytes.inputStream() })
+        try {
+            val photo=prepare(context,name,360,800)
+            assertTrue(photo.isPhoto)
+            assertTrue(photo.image.matchesViewport(360,800))
+            assertFalse(photo.image.matchesViewport(800,360))
+            assertFalse(photo.image.isRecycled)
+            assertEquals(Color.WHITE,photo.soft.getPixel(20,20))
+            assertTrue(Color.red(photo.image.getPixel(180,400)) in 169..173)
+            val index=PreviewWalls()
+            index.publish("tide",name,photo)
+            index.trim("tide","dawn",true)
+            assertNull(index[name])
+        } finally { PhotoVault(context).delete(name) }
+        Unit
+    }
+
+    @Test fun thumbnailCacheRespondsToMemoryPressure() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        trimThumbnails(true)
+        val rendered=thumbnails(context)
+        val live=Preset.entries.filter { cachedThumbnail(it)!=null }
+        assertTrue(live.size in 4..8)
+        trimThumbnails(false)
+        assertEquals(4,Preset.entries.count { cachedThumbnail(it)!=null })
+        trimThumbnails(true)
+        assertTrue(Preset.entries.none { cachedThumbnail(it)!=null })
+        assertTrue(rendered.values.none { it.isRecycled })
+    }
+
     @Test fun importAndFallback() = runBlocking {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val source=File(context.cacheDir,"source.png")

@@ -10,8 +10,10 @@ import android.os.*
 import androidx.core.graphics.get
 import android.util.LruCache
 import android.widget.Toast
+import java.lang.ref.WeakReference
 import java.text.Collator
 import java.util.Locale
+import java.util.WeakHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -73,8 +75,15 @@ class Apps(val context: Context) {
     val user = android.os.Process.myUserHandle()
     private val lowRam = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
     private val cache = object : LruCache<App, Artwork>((if (lowRam) 8 else 16) * 1024 * 1024) {
-        override fun sizeOf(key: App, value: Artwork) = value.full.byteCount + (value.mono?.byteCount ?: 0)
+        // Keep the same number of warm icons. Don't spend savings from the
+        // alpha masks on a larger cache, even on GPUs that expand those masks.
+        override fun sizeOf(key: App, value: Artwork) =
+            value.full.allocationByteCount * (if (value.mono == null) 1 else 2)
     }
+    // Compose may still display an icon after the LRU evicts it. Reuse that
+    // same raster in Search, Library and folders without keeping it alive.
+    // Weak keys can also disappear when the package or configuration changes.
+    private val live = WeakHashMap<App, WeakReference<Artwork>>()
     // Package generations also invalidate the remember() state of visible icons.
     private val generations = mutableMapOf<String,Long>()
     private var nextVersion = 0L
@@ -101,12 +110,12 @@ class Apps(val context: Context) {
         val collator = Collator.getInstance(locale)
         Catalog(entries.distinctBy(App::id).sortedWith { a,b -> collator.compare(a.label,b.label) },locale)
     }
-    fun cached(app: App): Artwork? = cache.get(app)
+    fun cached(app: App): Artwork? = cache.get(app) ?: synchronized(live) { live[app]?.get() }
     private val decoders = Dispatchers.IO.limitedParallelism(if (lowRam) 2 else 3)
     private val decodeLocks = Array(32) { Mutex() }
     suspend fun icon(app: App): Artwork? = withContext(decoders) {
         // Parallel requests for one cold icon share the first successful rasterization.
-        decodeLocks[app.hashCode() and 31].withLock { cache.get(app) ?: decode(app) }
+        decodeLocks[app.hashCode() and 31].withLock { cached(app) ?: decode(app) }
     }
     private fun decode(app: App): Artwork? = runCatching {
             val icon = pm.getActivityIcon(app.component)
@@ -123,8 +132,12 @@ class Apps(val context: Context) {
                 }
                 layer(icon.background,canvas)
                 layer(icon.foreground,canvas)
-                if (Build.VERSION.SDK_INT >= 33 && icon.monochrome != null) {
-                    mono = bitmap().also { layer(icon.monochrome,Canvas(it)) }
+                if (Build.VERSION.SDK_INT >= 33) icon.monochrome?.let { drawable ->
+                    // Let OEM drawables composite normally, then keep only
+                    // the coverage used by IconFinish's SrcIn tint.
+                    val source = bitmap().also { layer(drawable, Canvas(it)) }
+                    mono = try { source.extractAlpha() } catch (_: RuntimeException) { source }
+                    if (mono !== source) source.recycle()
                 }
             } else {
                 canvas.drawColor(Color.WHITE)
@@ -135,7 +148,10 @@ class Apps(val context: Context) {
             val tones=if(mono==null) sampleTones(result) else null
             result.prepareToDraw()
             mono?.prepareToDraw()
-            Artwork(result,mono,tones).also { cache.put(app,it) }
+            Artwork(result,mono,tones).also {
+                synchronized(live) { live[app] = WeakReference(it) }
+                cache.put(app,it)
+            }
         }.getOrNull()
 
     fun changed(pkg: String) {

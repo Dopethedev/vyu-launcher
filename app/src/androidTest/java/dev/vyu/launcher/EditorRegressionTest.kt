@@ -43,6 +43,32 @@ class EditorRegressionTest {
         visible(R.string.customize)
     }
 
+    @Test fun immediateCustomizeAndReopenKeepsHiddenSheetOutOfHome() {
+        val original=requireNotNull(model.layout)
+        val x=device.displayWidth/2
+        val y=device.displayHeight*7/10
+        Configurator.getInstance().waitForIdleTimeout=0
+        try {
+            assertTrue(device.swipe(x,y,x,y,119))
+            visible(R.string.customize).click()
+            visible(R.string.preview_theme)
+            Thread.sleep(350)
+            visible(R.string.cancel).click()
+            visible(R.string.customize)
+            Thread.sleep(750)
+            assertFalse(device.hasObject(By.text(context.getString(R.string.preview_theme))))
+            visible(R.string.customize).click()
+            visible(R.string.preview_theme)
+            Thread.sleep(350)
+            device.pressBack()
+            visible(R.string.customize)
+            Thread.sleep(350)
+            device.pressBack()
+            visible(R.string.search)
+            assertEquals(original,model.layout)
+        } finally { Configurator.getInstance().waitForIdleTimeout=1000 }
+    }
+
     @Test fun undoAfterWarmupOpensTheRestoredCollection() {
         val original=requireNotNull(model.layout)
         val group=Preset.entries.firstOrNull { it.wall==original.look.wall }?.group ?: ThemeGroup.Studio
@@ -52,6 +78,7 @@ class EditorRegressionTest {
             enterEdit()
             // Let the slot finish precomposition and premeasurement before Undo.
             Thread.sleep(2000)
+            assertFalse(device.hasObject(By.text(context.getString(R.string.preview_theme))))
         } finally {
             instrumentation.runOnMainSync { model.undo() }
         }

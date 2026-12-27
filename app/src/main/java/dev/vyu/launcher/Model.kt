@@ -109,12 +109,20 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         if(changed || scan?.isActive!=true && android.os.SystemClock.elapsedRealtime()-lastScan>=30_000L) refresh()
     }
     override fun onConfigurationChanged(newConfig: Configuration) { resumed() }
+    // Older Android versions can signal pressure while Home is still visible.
+    @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
-            apps.trim(level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+            val critical = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+            apps.trim(critical)
+            trimThumbnails(critical)
+        }
     }
     @Deprecated("Legacy callback")
-    override fun onLowMemory() { apps.trim(true) }
+    override fun onLowMemory() { apps.trim(true); trimThumbnails(true) }
 
     private fun changed(pkg: String, user: UserHandle) {
         if (user != apps.user) return

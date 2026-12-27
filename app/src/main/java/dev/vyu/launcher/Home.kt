@@ -86,7 +86,7 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         val status = rememberDeviceStatus()
         // Library and retained search may have hundreds of hidden miniatures.
         // Keep them on the committed theme through a Home-only preview.
-        val saved=rememberSettledTheme(layout.look,wall)
+        val saved=rememberSettledTheme(layout.look,wall,size)
 
         CompositionLocalProvider(LocalSession provides ui, LocalWall provides wall, LocalStatus provides status,
             LocalPrint provides printFor(look.wall), LocalPlate provides look.plate,
@@ -250,10 +250,10 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
 private data class SettledAppearance(val look:Look,val wall:Wallpaper?)
 
 @Composable
-private fun rememberSettledTheme(look:Look,wall:Wallpaper?):SettledAppearance {
+private fun rememberSettledTheme(look:Look,wall:Wallpaper?,size:IntSize):SettledAppearance {
     // This holds only the committed bitmap for the current viewport. Drop
     // obsolete copies on commit, replacement or a photo deletion.
-    var last by remember(look.wall) { mutableStateOf<Wallpaper?>(null) }
+    var last by remember(look.wall,size) { mutableStateOf<Wallpaper?>(null) }
     val match=wall?.key==look.wall
     if(match) SideEffect { last=wall }
     return SettledAppearance(look,if(match) wall else last)

@@ -1,48 +1,30 @@
 package dev.vyu.launcher
 
-import android.app.ActivityManager
-import android.content.Context
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 
-// Main thread only, scoped to this Home and viewport. While editing, pin the
-// original for Cancel and optionally one previous preset for A/B comparisons.
-// The active image is already held by Home. Bound additional CPU-side pixels
-// (including both 1/8-scale buffers) even on unusually wide displays.
-private class PreviewWalls(context: Context, size: IntSize) {
-    private val walls = linkedMapOf<String, Wallpaper>()
-    private val capacity: Int
-
-    init {
-        val lowRam = context.getSystemService(ActivityManager::class.java).isLowRamDevice
-        val budget = (if (lowRam) 6L else 21L) * 1024 * 1024
-        val bytes = (size.width.toLong() * size.height * 33 / 8).coerceAtLeast(1)
-        capacity = 1 + (budget / bytes).coerceAtMost(2).toInt()
-    }
+// Scoped to one Home viewport and used on the main thread. The settled
+// Library already uses the saved image and Home uses the current one.
+// Index just those two images, including on low-RAM devices. Backdrop
+// independently keeps the outgoing layer until the crossfade finishes.
+internal class PreviewWalls {
+    private val walls = mutableMapOf<String, Wallpaper>()
 
     operator fun get(key: String) = walls[key]
 
     fun trim(saved: String, key: String, editing: Boolean) {
-        // A temporary import must never be resurrected after switching away.
-        // On Cancel keep the original just long enough to swap it back in.
-        walls.entries.removeAll { (name, image) ->
-            name != key && (!editing || (name != saved && image.isPhoto))
-        }
+        walls.keys.retainAll { it == key || (editing && it == saved) }
     }
 
     fun publish(saved: String, key: String, ready: Wallpaper) {
-        if (capacity == 1) return
-        walls.remove(key)
-        // A failed photo read shows a fallback and must be retried on return.
-        val valid = !PhotoVault.accepts(key) || ready.isPhoto
-        if (valid) walls[key] = ready
-        val limit = capacity - if (valid) 0 else 1
-        while (walls.size > limit) walls.remove(walls.keys.first { it != key && it != saved })
+        // Never cache fallback pixels as a successfully imported photo.
+        walls.keys.retainAll { it == saved }
+        if (!PhotoVault.accepts(key) || ready.isPhoto) walls[key] = ready
+        else walls.remove(key)
     }
 }
 
@@ -51,7 +33,7 @@ internal fun rememberWallpaper(
     model: Model, size: IntSize, saved: String, key: String, editing: Boolean
 ): State<Wallpaper?> {
     val context = LocalContext.current
-    val memory = remember(model, size) { PreviewWalls(context, size) }
+    val memory = remember(model, size) { PreviewWalls() }
     // Done can commit an in-flight render. Let it finish without restarting.
     val committed by rememberUpdatedState(saved)
     SideEffect { memory.trim(saved, key, editing) }
@@ -78,7 +60,6 @@ internal fun WarmThemeCards(ui: Session) {
     }
     val first = group ?: return
     LaunchedEffect(first) {
-        delay(100)
         for (preset in Preset.entries) {
             if (preset.group == first && cachedThumbnail(preset) == null) thumbnail(ui.activity, preset)
         }
@@ -93,21 +74,13 @@ internal fun rememberThemeThumbnails(cards: List<Preset>): Map<Preset, ImageBitm
             for (preset in cards) cachedThumbnail(preset)?.let { put(preset, it.asImageBitmap()) }
         }
     }
+    // Load only the visible collection, even while the slot is being prepared.
     LaunchedEffect(cards) {
         val missing = cards.filterNot { images.containsKey(it) }
         if (missing.isNotEmpty()) {
             val loaded = thumbnails(context, missing)
             ensureActive()
             images.putAll(loaded.mapValues { it.value.asImageBitmap() })
-        }
-        if (context.getSystemService(ActivityManager::class.java).isLowRamDevice) return@LaunchedEffect
-        // Let the opening animation finish, then trickle in other groups.
-        delay(450)
-        for (preset in Preset.entries) {
-            if (cachedThumbnail(preset) == null) {
-                thumbnail(context, preset)
-                delay(75)
-            }
         }
     }
     return images
