@@ -196,10 +196,13 @@ fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
     val open=ui.panel==Panel.Search
     val reserved=keyboardSpace(open)
     var populated by remember { mutableStateOf(false) }
+    // Keep the prepared input field, but release the hidden results, their
+    // icon references and the large result layer when Home loses focus.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { populated=false }
     LaunchedEffect(open) {
         if(open && !populated) {
             withFrameNanos { }
-            populated=true
+            if(ui.panel==Panel.Search) populated=true
         }
     }
     val access=if(!open) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier

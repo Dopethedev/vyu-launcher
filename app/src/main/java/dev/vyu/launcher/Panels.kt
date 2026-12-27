@@ -116,8 +116,11 @@ private fun WarmCustomize(
         ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
             ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
     } }
-    val warm=remember(slots,bounds) { CustomizeWarmup() }
-    LaunchedEffect(available,visible.value,warm) {
+    // Dismissal removes the measured subcomposition. Start a fresh idle
+    // warmup then, while preserving an interrupted slot across swipes.
+    val shown=visible.value
+    val warm=remember(slots,bounds,shown) { CustomizeWarmup() }
+    LaunchedEffect(available,shown,warm) {
         if(visible.value) warm.finish()
         if(!available || warm.finished) return@LaunchedEffect
         // Start just after the toolbar's first frame. Waiting until the end

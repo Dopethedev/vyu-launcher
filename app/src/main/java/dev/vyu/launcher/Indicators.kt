@@ -150,20 +150,9 @@ internal fun BoxScope.ChargingNotice(ui: Session, tray: Dp, width: Dp, room: () 
         !ui.editing && ui.panel == Panel.None && ui.folder == null && ui.progress == 0f &&
             !ui.pager.isScrollInProgress && ui.pager.currentPage < ui.pages
     } }
-    var active by remember(event) { mutableStateOf(false) }
-    val appear = remember(event) { Animatable(0f) }
-    val sweep = remember(event) { Animatable(0f) }
-    LaunchedEffect(event) {
-        if (!visible || !enabled) return@LaunchedEffect
-        active = true
-        appear.animateTo(1f, Design.panel)
-        sweep.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
-        delay(1200)
-        appear.animateTo(0f,tween(180))
-        active = false
-    }
+    var active by remember(event) { mutableStateOf(visible && enabled) }
     if (!active) return
-    if (!visible || !enabled) {
+    if (!visible || !enabled || !state.plugged) {
         SideEffect { active = false }
         return
     }
@@ -175,7 +164,20 @@ internal fun BoxScope.ChargingNotice(ui: Session, tray: Dp, width: Dp, room: () 
     val compact = room() < 80.dp || width < 300.dp || LocalDensity.current.fontScale > 1.34f
     val edge = if (LocalControls.current.showStatus) 103.dp else 63.dp
     val diameter = minOf(40.dp, width/2 - edge - 2.dp)
-    if (compact && diameter < 20.dp) return
+    if (compact && diameter < 20.dp) {
+        SideEffect { active=false }
+        return
+    }
+    // Removing the notice also cancels its spring, sweep and timeout.
+    val appear = remember(event) { Animatable(0f) }
+    val sweep = remember(event) { Animatable(0f) }
+    LaunchedEffect(event) {
+        appear.animateTo(1f, Design.panel)
+        sweep.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+        delay(1200)
+        appear.animateTo(0f,tween(180))
+        active = false
+    }
     val position = if (compact) Modifier.padding(bottom=tray+38.dp-diameter/2)
         .offset(x=edge+diameter/2) else Modifier.padding(bottom=tray+72.dp)
     Glass(Modifier.align(Alignment.BottomCenter).then(position)

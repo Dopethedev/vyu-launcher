@@ -69,6 +69,12 @@ internal fun rememberWallpaper(
 // as the user starts a drag, changes pages or opens another surface.
 @Composable
 internal fun WarmThemeCards(ui: Session) {
+    if (ui.editing) DisposableEffect(ui) {
+        onDispose {
+            val saved = ui.model.layout?.look?.wall
+            retainCollection(Preset.entries.firstOrNull { it.wall == saved }?.group ?: ThemeGroup.Studio)
+        }
+    }
     val group by remember(ui) {
         derivedStateOf {
             if (ui.editing && ui.panel == Panel.None && ui.drag == null && !ui.pager.isScrollInProgress) {

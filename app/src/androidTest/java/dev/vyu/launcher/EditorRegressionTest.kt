@@ -205,6 +205,56 @@ class EditorRegressionTest {
         assertEquals(original,model.layout)
     }
 
+    @Test fun dockDragFollowsTheLastTargetAndGroupsOnlyAfterDwell() {
+        val original=requireNotNull(model.layout)
+        val dock=original.slots.take(DOCK).filterNotNull().filter { it.id in model.catalog.byId }
+        fun position(tile:Tile):android.graphics.Point {
+            val label=model.catalog.byId.getValue(tile.id).label
+            return requireNotNull(device.wait(Until.findObject(
+                By.pkg(context.packageName).desc(label)),5000)).visibleCenter
+        }
+        enterEdit()
+        val source=position(dock[0])
+        val target=position(dock[1])
+        val next=position(dock[2])
+        var start=0L
+        fun send(action:Int,at:android.graphics.Point) {
+            instrumentation.runOnMainSync {
+                if(action==MotionEvent.ACTION_DOWN) start=SystemClock.uptimeMillis()
+                val event=MotionEvent.obtain(start,SystemClock.uptimeMillis(),action,
+                    at.x.toFloat(),at.y.toFloat(),0)
+                event.source=InputDevice.SOURCE_TOUCHSCREEN
+                try { activity.dispatchTouchEvent(event) } finally { event.recycle() }
+            }
+        }
+        try {
+            send(MotionEvent.ACTION_DOWN,source)
+            send(MotionEvent.ACTION_MOVE,target)
+            Thread.sleep(250)
+            send(MotionEvent.ACTION_MOVE,next)
+            Thread.sleep(340)
+            send(MotionEvent.ACTION_MOVE,android.graphics.Point(next.x+2,next.y))
+            send(MotionEvent.ACTION_UP,next)
+            visible(R.string.customize)
+            assertEquals(original.move(dock[0].id,original.find(dock[2].id)),model.layout)
+            // The lifted shortcut is now at the third position. Do a real
+            // hover while making small adjustments within one target.
+            send(MotionEvent.ACTION_DOWN,next)
+            send(MotionEvent.ACTION_MOVE,target)
+            repeat(6) { index ->
+                Thread.sleep(130)
+                send(MotionEvent.ACTION_MOVE,android.graphics.Point(target.x+index,target.y))
+            }
+            send(MotionEvent.ACTION_UP,target)
+            visible(R.string.customize)
+            val group=requireNotNull(model.layout)[original.find(dock[1].id)]
+            assertEquals(listOf(dock[1].id,dock[0].id),group?.children)
+        } finally {
+            instrumentation.runOnMainSync { model.save(original,false) }
+            device.pressBack()
+        }
+    }
+
     @Test fun backThenImmediateDragCannotMoveShortcutsThroughTheClosingSheet() {
         val original=requireNotNull(model.layout)
         enterEdit()

@@ -75,6 +75,11 @@ private val cards = LruCache<Preset,Bitmap>(GROUP_SIZE * 2)
 internal fun trimThumbnails(clear: Boolean) {
     if (clear) cards.evictAll() else cards.trimToSize(GROUP_SIZE)
 }
+// Each 216 x 324 card costs 273 KiB before upload. On leaving Edit keep
+// the first collection for the next open and drop unrelated cached art.
+internal fun retainCollection(group: ThemeGroup) {
+    for (key in cards.snapshot().keys) if (key.group != group) cards.remove(key)
+}
 internal fun cachedThumbnail(preset: Preset): Bitmap? = cards.get(preset)
 
 internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withContext(renderWorker) {

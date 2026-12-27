@@ -34,6 +34,7 @@ data class Look(
 data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
     val pagesSize get() = (slots.size - DOCK).coerceAtLeast(1)
     operator fun get(index: Int) = slots.getOrNull(index)
+    internal fun rowOccupied(start:Int,columns:Int) = (0 until columns).any { this[start+it]!=null }
     fun find(id: String) = slots.indexOfFirst { it?.contains(id) == true }
     val placedIds by lazy(LazyThreadSafetyMode.NONE) {
         buildSet {

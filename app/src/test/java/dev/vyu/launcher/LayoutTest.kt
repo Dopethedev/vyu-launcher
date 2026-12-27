@@ -8,6 +8,16 @@ import org.junit.Test
 class LayoutTest {
     private val home = Layout(listOf("a","b","c","d","e","f","g").map(::Tile))
 
+    @Test fun rowCacheRespectsHolesAndPageBoundaries() {
+        val layout=home.put(DOCK+10,Tile(CLOCK))
+        assertTrue(layout.rowOccupied(DOCK,5))
+        assertFalse(layout.rowOccupied(DOCK+5,5))
+        assertTrue(layout.rowOccupied(DOCK+10,5))
+        assertFalse(layout.rowOccupied(DOCK+15,5))
+        assertTrue(layout.put(DOCK+9,Tile("last")).rowOccupied(DOCK+5,5))
+        assertFalse(layout.remove(CLOCK).rowOccupied(DOCK+10,5))
+    }
+
     @Test fun search() {
         val list = listOf("Maps","My Map","Map","Mail")
         assertEquals(listOf("Map","Maps","My Map"), SearchIndex(list,Locale.US) { it }.ranked(" map "))

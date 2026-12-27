@@ -96,6 +96,19 @@ class WallpaperTest {
         Unit
     }
 
+    @Test fun editExitDropsOnlyUnrelatedCardsAndLeavesLivePixelsIntact() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        trimThumbnails(true)
+        val images=thumbnails(context,listOf(Preset.Koi,Preset.Himal,Preset.Orbit,Preset.Tide))
+        retainCollection(ThemeGroup.Classics)
+        assertSame(images[Preset.Tide],cachedThumbnail(Preset.Tide))
+        assertSame(images[Preset.Orbit],cachedThumbnail(Preset.Orbit))
+        assertNull(cachedThumbnail(Preset.Koi))
+        assertNull(cachedThumbnail(Preset.Himal))
+        assertTrue(images.values.none { it.isRecycled })
+        trimThumbnails(true)
+    }
+
     @Test fun thumbnailCacheRespondsToMemoryPressure() = runBlocking {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         trimThumbnails(true)

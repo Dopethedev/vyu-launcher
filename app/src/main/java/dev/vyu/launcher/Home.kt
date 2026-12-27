@@ -107,12 +107,20 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                 val cachePages=size.width.toLong()*size.height<=3_000_000L &&
                     !remember { activity.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice }
                 var neighbors by remember { mutableIntStateOf(0) }
-                LaunchedEffect(wall!=null,cachePages) {
-                    if(wall!=null && cachePages) {
-                        for(count in 1..2) {
+                val window=LocalWindowInfo.current
+                val goal=if(wall!=null && cachePages) minOf(2,normalPages) else 0
+                if(neighbors<goal) {
+                    LaunchedEffect(goal,window) {
+                        while(neighbors<goal) {
+                            // Do not start a large neighbor composition under the
+                            // first long press, a swipe or a foreground app.
                             delay(350)
-                            snapshotFlow { pager.isScrollInProgress }.first { !it }
-                            neighbors=count
+                            snapshotFlow {
+                                window.isWindowFocused && !pager.isScrollInProgress &&
+                                    ui.panel==Panel.None && !ui.editing && ui.folder==null &&
+                                    !ui.pulling && ui.drag==null && ui.pressed==null && ui.pressHint==null
+                            }.first { it }
+                            neighbors++
                         }
                     }
                 }
@@ -181,10 +189,12 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                                         Spacer(Modifier.height(gap))
                                         repeat(rows) { row ->
                                             val y=with(density){ (gap+step*row).toPx() }
+                                            val rowStart=DOCK+page*capacity+row*columns
+                                            val cacheRow=cachePages && layout.rowOccupied(rowStart,columns)
                                             Row(Modifier.fillMaxWidth().height(step).drawWithContent {
                                                 if(y<coveredFrom.value) drawContent()
                                             }.graphicsLayer {
-                                                if(cachePages) compositingStrategy=CompositingStrategy.Offscreen
+                                                if(cacheRow) compositingStrategy=CompositingStrategy.Offscreen
                                                 if(ui.cuePage==page) {
                                                     val tilt=editRotation(row,ui.cuePhase)
                                                     rotationZ=tilt*.26f
@@ -192,7 +202,7 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                                                 }
                                             }.padding(horizontal=Design.gutter)) {
                                                 repeat(columns) { col ->
-                                                    val address=DOCK+page*capacity+row*columns+col
+                                                    val address=rowStart+col
                                                     Cell(address,layout[address],Modifier.weight(1f).fillMaxHeight())
                                                 }
                                             }
@@ -464,16 +474,6 @@ internal fun activeDot(position:Float,total:Int,count:Int):Float {
 
 @Composable
 private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
-    val dots=remember { Animatable(0f) }
-    LaunchedEffect(pager) {
-        snapshotFlow { pager.isScrollInProgress }.collectLatest { paging ->
-            val target=if(paging) 1f else 0f
-            if(dots.value!=target) {
-                if(!paging) delay(650)
-                dots.animateTo(target,tween(140))
-            }
-        }
-    }
     // The full-screen cover in Panels handles taps and accessibility. Use
     // the Search slot for a hint so no icon or dock artwork is obscured.
     if (ui.themePreview) {
@@ -481,7 +481,16 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
     } else if (ui.editing) {
         Row(Modifier.height(48.dp).fillMaxWidth().padding(horizontal=14.dp),
             horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
-            if(ui.drag==null) {
+            val hint by remember(ui) { derivedStateOf {
+                ui.drag?.let { drag ->
+                    when {
+                        drag.over<0 -> R.string.cancel_drag
+                        drag.grouping -> R.string.group_hint
+                        else -> R.string.drag_hint
+                    }
+                } ?: 0
+            } }
+            if(hint==0) {
                 Row(Modifier.weight(1f,fill=false).horizontalScroll(rememberScrollState()),
                     horizontalArrangement=Arrangement.spacedBy(6.dp)) {
                     Pill(R.string.customize) { ui.draft=ui.home.look; ui.panel=Panel.Customize }
@@ -489,15 +498,21 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
                     if(ui.model.canUndo) Pill(R.string.undo) { ui.undo() }
                 }
                 Pill(R.string.done) { ui.editing=false }
-            } else Text(stringResource(when {
-                (ui.drag?.over ?: -1)<0 -> R.string.cancel_drag
-                ui.drag?.grouping==true -> R.string.group_hint
-                else -> R.string.drag_hint
-            }),fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,style=androidx.compose.material3.LocalTextStyle.current.copy(
+            } else Text(stringResource(hint),fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,style=androidx.compose.material3.LocalTextStyle.current.copy(
                 shadow=Shadow(Color.Black,Offset.Zero,9f)))
         }
     } else if (ui.undoVisible && ui.model.canUndo) Pill(R.string.undo) { ui.undo() }
     else {
+        val dots=remember { Animatable(0f) }
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.isScrollInProgress }.collectLatest { paging ->
+                val target=if(paging) 1f else 0f
+                if(dots.value!=target) {
+                    if(!paging) delay(650)
+                    dots.animateTo(target,tween(140))
+                }
+            }
+        }
         val library=stringResource(R.string.library)
         val edit=stringResource(R.string.edit)
         val next=stringResource(R.string.next)
@@ -549,31 +564,42 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
 @Composable
 private fun DragLayer(width:Int) {
     val ui=LocalSession.current
-    val d=ui.drag ?: return
+    // Only placement follows each pointer sample. Hover, page turning
+    // and the icon itself depend on discrete target changes.
+    val lifted by remember(ui) { derivedStateOf { ui.drag?.id } }
+    val id=lifted ?: return
+    val over=remember(ui) { derivedStateOf { ui.drag?.over ?: -1 } }.value
     val size=76.dp
     val density=LocalDensity.current
     val edge=with(density){ 28.dp.toPx() }
-    val direction=when {
-        d.point.x<edge -> -1
-        d.point.x>width-edge -> 1
-        else -> 0
-    }*(if(ui.rtl)-1 else 1)
-    LaunchedEffect(direction,ui.pager.settledPage,ui.pages) {
-        if(direction!=0) {
+    val direction by remember(ui,width,edge,ui.rtl) { derivedStateOf {
+        val x=ui.drag?.point?.x ?: return@derivedStateOf 0
+        when {
+            x<edge -> -1
+            x>width-edge -> 1
+            else -> 0
+        }*(if(ui.rtl)-1 else 1)
+    } }
+    val edgeDirection=direction
+    LaunchedEffect(id,edgeDirection,ui.pager.settledPage,ui.pages) {
+        if(edgeDirection!=0) {
             delay(460)
-            val page=ui.pager.currentPage+direction
+            if(ui.drag?.id!=id || direction!=edgeDirection) return@LaunchedEffect
+            val page=ui.pager.currentPage+edgeDirection
             if(page in 0 until ui.pages) {
                 ui.pager.animateScrollToPage(page)
-                ui.drag=ui.drag?.let { it.copy(over=ui.target(it.point),grouping=false) }
+                ui.drag?.takeIf { it.id==id }?.let { ui.drag=it.copy(over=ui.target(it.point),grouping=false) }
             }
         }
     }
-    val tile=ui.home[ui.home.find(d.id)]?.takeIf { it.id==d.id } ?: Tile(d.id)
-    LaunchedEffect(d.over) {
-        val target=ui.home[d.over]
-        if(target!=null && !target.contains(d.id) && !tile.folder && tile.id!=CLOCK && target.id!=CLOCK) {
+    val layout=ui.home
+    val tile=remember(layout,id) { layout[layout.find(id)]?.takeIf { it.id==id } ?: Tile(id) }
+    val target=layout[over]
+    LaunchedEffect(id,over,target,tile.folder) {
+        if(target!=null && !target.contains(id) && !tile.folder && tile.id!=CLOCK && target.id!=CLOCK) {
             delay(Design.hover)
-            ui.drag=ui.drag?.copy(grouping=true)
+            val drag=ui.drag
+            if(drag?.id==id && drag.over==over && ui.home[over]==target) ui.drag=drag.copy(grouping=true)
         }
     }
     val lift=remember { Animatable(.8f) }
@@ -582,7 +608,8 @@ private fun DragLayer(width:Int) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin.value=it.positionInRoot() }) {
         Box(Modifier.offset {
             val h=size.toPx()/2
-            (d.point-origin.value-Offset(h,h)).round()
+            val point=ui.drag?.point ?: return@offset IntOffset.Zero
+            (point-origin.value-Offset(h,h)).round()
         }.size(size).graphicsLayer { scaleX=lift.value; scaleY=scaleX }) { Face(tile,size) }
     }
 }
