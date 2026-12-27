@@ -307,9 +307,6 @@ private fun PanelContent(
             if(ui.panel==panel && !ui.themePreview) ui.back()
         })
         val sheetAccess=if(preview) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
-        val cacheSheet=remember(customize,hidden) {
-            if(customize && hidden!=null) ({ !hidden.value }) else null
-        }
         Glass(sheetAccess.graphicsLayer {
             val p=entry.value
             val fold=tucked.value.coerceIn(0f,1f)
@@ -335,8 +332,7 @@ private fun PanelContent(
                 if(hidden?.value!=true && ui.panel==Panel.Customize && ui.sheetSize!=it.size) ui.sheetSize=it.size
             } else Modifier),
             34.dp,true,
-            sheetAnchor=if(customize) ({ anchor }) else null,
-            cacheOffscreen=cacheSheet) {
+            sheetAnchor=if(customize) ({ anchor }) else null) {
             if (panel==Panel.Settings) SettingsPanel()
             else if (panel==Panel.Organize) OrganizePanel()
             else if (customize) Customize(hidden) else Column(
@@ -671,7 +667,7 @@ private fun Customize(hidden:State<Boolean>?) {
                 pending=null
                 ui.editDraft { if(wallpaperOnly) it.copy(wall=preset.wall) else preset.applyTo(it) }
             }
-            IconOptions(look,hidden)
+            IconOptions(look)
             Line(R.string.photo,look.wall.startsWith("sky-")) {
                 if (ui.panel==Panel.Customize && ui.draft!=null && !ui.themePreview && pending==null) runCatching {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -693,7 +689,7 @@ private fun Customize(hidden:State<Boolean>?) {
 }
 
 @Composable
-private fun IconOptions(look: Look, hidden: State<Boolean>?) {
+private fun IconOptions(look: Look) {
     val ui=LocalSession.current
     val accent=Preset.forWall(look.wall).accent
     Text(stringResource(R.string.styles),Modifier.padding(top=8.dp,bottom=4.dp),fontWeight=FontWeight.SemiBold,fontSize=17.sp)
@@ -703,9 +699,8 @@ private fun IconOptions(look: Look, hidden: State<Boolean>?) {
     // The scroll viewport and its other controls stay out of this texture.
     val lowRam=remember { ui.activity.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice }
     Row(Modifier.fillMaxWidth().selectableGroup().graphicsLayer {
-        compositingStrategy=if(hidden?.value!=true && !lowRam &&
-            size.width*size.height<=320_000f && size.maxDimension<=2048f)
-            CompositingStrategy.Offscreen else CompositingStrategy.Auto
+        if(!lowRam && size.width*size.height<=320_000f && size.maxDimension<=2048f)
+            compositingStrategy=CompositingStrategy.Offscreen
     },horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         Finish.entries.forEachIndexed { index,style ->
             val active=look.style==style

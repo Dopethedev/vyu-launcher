@@ -57,7 +57,7 @@
 - Pull-down local app Search, categorized App Library, optional built-in Clock & date tile, and RTL / TalkBack / large-font accessibility.
 - Customize live preview (14 themes, Studio icon plates, Default / Dark / Clear / Tinted styles, tint hue, glass opacity, Large icons, Reduce Glass, encrypted private photo wallpapers).
 - Offline `.vyu` **Layout backup & restore** with SHA-256 verification and cross-device app reconciliation.
-- Permanent RSA-4096 production release signing, `FastStepAutoSize` first-measure optimization, GPU FBO memory trimming, upgraded Inter-font cold shader warmup, and refreshed ART Baseline Profiles.
+- Permanent RSA-4096 production release signing, `FastStepAutoSize` first-measure optimization, simplified Customize layer hierarchy, upgraded Inter-font cold shader warmup, and refreshed ART Baseline Profiles.
 
 ### Planned for Phase 2
 - **Long-press App Shortcuts** (real Android dynamic/static shortcuts inside the icon menu).
@@ -73,20 +73,24 @@ Vyu `1.11.0-beta` passes **60 JVM unit tests**, **0 Android Lint errors and 0 wa
 
 ### Real hardware: Samsung Galaxy M32 at 90 Hz
 
-Real-device measurements on Samsung Galaxy M32 (Android 13, 90 Hz, 1080 × 2400). Columns below reflect verified in-place runs on `1.10.4`–`1.10.8`; `1.11.0-beta` hardware re-benchmarking on the M32 is next.
+Measured in place on Samsung Galaxy M32 (Android 13, 90 Hz, 1080 × 2400). All 24 Home and dock positions, default Home role, and window protection flag stayed intact with zero Vyu crash or ANR events.
 
-| Measurement | 1.10.4 after update | 1.10.7 after update | 1.10.8 after update |
-| --- | ---: | ---: | ---: |
-| Ordinary swipes, first 500 ms of 8 gestures | 88.0 FPS | 87.9 FPS | **88.8 FPS** |
-| Edit swipes | 87.1 FPS | 88.3 FPS | **89.8 FPS** |
-| Customize scrolling | 84.2 FPS | 85.4 FPS | **86.9 FPS** |
-| Late renderer frames during Customize scrolling | 56.8% | 45.6% | **16.2%** |
-| Slowest renderer frame across 3 Customize reopens | 238 ms | 78 ms | **46 ms** |
-| Slowest display gap across 3 repeated Cancels | 56 ms | 122 ms | **22 ms** |
-| Longest display gap opening Customize after immediate Edit swipe | 22 ms | 133 ms | **33 ms** |
-| Renderer frames across 5 idle windows | 0 | 0 | **0** |
+| Measurement | 1.10.4 | 1.10.7 | 1.10.8 | 1.11.0-beta |
+| --- | ---: | ---: | ---: | ---: |
+| Cold launch `TotalTime` | — | 696 ms | 744 ms | **610 ms** |
+| Ordinary swipes (first 500 ms, 8 gestures) | 88.0 FPS | 87.9 FPS | **88.8 FPS** | 88.3 FPS (6/8 at 90.0 FPS) |
+| Edit swipes (4 gestures) | 87.1 FPS | 88.3 FPS | **89.8 FPS** | 89.2 FPS (22.2 ms max gap) |
+| Enter Edit mode (long-press) | — | 61.7 FPS | 74.0 FPS | **76.2 FPS** (15.7% late) |
+| Customize scrolling (4 gestures) | 84.2 FPS | 85.4 FPS | 86.9 FPS | **87.6 FPS** (22.3 ms max gap) |
+| Switch to Studio tab | — | — | 55.4 ms | **11.3 ms** (90.0 FPS) |
+| Reopening Customize (3 actions) | 75.4 FPS | 76.5 FPS | **84.4 FPS** | 83.1 FPS (22.3 ms max gap) |
+| Cancel after all Studio theme previews | 144.9 ms | 88.8 ms | 77.6 ms | **33.2 ms** (75.7 FPS) |
+| Open Customize after fast Edit swipe | 22.5 ms | 133.2 ms | 33.3 ms | **22.5 ms** |
+| Return to Edit after fast swipe (`earlyReturn`) | — | 11.3 ms | 122.0 ms | **77.8 ms** (0 >100 ms) |
+| Customize premeasure UI peak (Edit idle) | — | — | 78–82 ms | **43–49 ms** |
+| Memory 10 s after cancelling previews, PSS | 188.6 MiB | **182.9 MiB** | 189.4 MiB | 187.9 MiB |
 
-*Unplugged battery drain, sustained thermal throttling, and physical 120 Hz displays remain unverified and are tracked for upcoming beta testing.*
+*Known caveats: the very first cold post-install Customize open at 0 s wait still has one Mali-G52 shader-compile pause (~267–334 ms); post-paging PSS stays ~30 MiB above `1.10.7` due to retained Skia GPU cache (~104 MiB Graphics); unplugged battery drain, sustained thermal throttling, and physical 120 Hz hardware remain unverified.*
 
 ---
 
