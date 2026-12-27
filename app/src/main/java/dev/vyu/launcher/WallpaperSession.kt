@@ -6,6 +6,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.ensureActive
+import java.lang.ref.WeakReference
 
 // Scoped to one Home viewport and used on the main thread. The settled
 // Library already uses the saved image and Home uses the current one.
@@ -13,10 +14,23 @@ import kotlinx.coroutines.ensureActive
 // independently keeps the outgoing layer until the crossfade finishes.
 internal class PreviewWalls {
     private val walls = mutableMapOf<String, Wallpaper>()
+    // A quick reversal may target the image Home is still displaying while
+    // the next decode runs, or the outgoing side of the current fade. Borrow
+    // these images without pinning an extra full-size bitmap. Never index a
+    // private photo or a fallback under an unreadable photo's key here.
+    private var last: WeakReference<Wallpaper>? = null
+    private var previous: WeakReference<Wallpaper>? = null
 
     operator fun get(key: String) = walls[key]
 
+    fun livePreset(key: String): Wallpaper? =
+        last?.get()?.takeIf { it.key == key } ?: previous?.get()?.takeIf { it.key == key }
+
     fun trim(saved: String, key: String, editing: Boolean) {
+        if (!editing) {
+            last = null
+            previous = null
+        }
         walls.keys.retainAll { it == key || (editing && it == saved) }
     }
 
@@ -25,6 +39,10 @@ internal class PreviewWalls {
         walls.keys.retainAll { it == saved }
         if (!PhotoVault.accepts(key) || ready.isPhoto) walls[key] = ready
         else walls.remove(key)
+        if (key != saved && !ready.isPhoto && Preset.entries.any { it.wall == key } && last?.get() !== ready) {
+            previous = last
+            last = WeakReference(ready)
+        }
     }
 }
 
@@ -39,7 +57,7 @@ internal fun rememberWallpaper(
     SideEffect { memory.trim(saved, key, editing) }
     return produceState<Wallpaper?>(null, memory, key) {
         if (size.width <= 0 || size.height <= 0) return@produceState
-        val ready = memory[key] ?: prepare(context, key, size.width, size.height)
+        val ready = memory[key] ?: memory.livePreset(key) ?: prepare(context, key, size.width, size.height)
         ensureActive()
         if (PhotoVault.accepts(key)) model.photoReadResult(key, ready.isPhoto)
         memory.publish(committed, key, ready)

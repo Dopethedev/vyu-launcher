@@ -5,6 +5,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ThemeTest {
+    @Test fun barContrastFollowsTheVisibleWallpaperDuringFadeAndCancel() {
+        assertFalse(paperBars(null,null,1f))
+        assertTrue(paperBars(null,"koi",0f))
+        assertFalse(paperBars("apex","koi",.49f))
+        assertTrue(paperBars("apex","koi",.5f))
+        assertTrue(paperBars("koi","echo",.1f))
+        assertFalse(paperBars("koi","echo",.9f))
+        assertFalse(paperBars("tide","sky-example.jpg",1f))
+    }
+
     @Test fun catalogKeepsSavedKeysAndSeparatesBuiltInsFromPhotoHistory() {
         val legacy = mapOf("tide" to Preset.Tide, "dawn" to Preset.Dawn,
             "volt" to Preset.Volt, "orbit" to Preset.Orbit)

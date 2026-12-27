@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.InputDevice
 import android.view.MotionEvent
+import androidx.compose.ui.layout.SubcomposeLayoutState
+import androidx.compose.ui.unit.Constraints
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
@@ -41,6 +43,66 @@ class EditorRegressionTest {
         val y=device.displayHeight*7/10
         assertTrue(device.swipe(x,y,x,y,175))
         visible(R.string.customize)
+    }
+
+    @Test fun interruptedPremeasurementResumesOnceOrYieldsToVisibleSheet() {
+        // Exercise the exact frame boundary without relying on the relative
+        // speed of a real gesture and Compose's cooperative work slices.
+        val bounds=Constraints.fixed(1080,2200)
+        var measures=0
+        val slot=object:SubcomposeLayoutState.PrecomposedSlotHandle {
+            override val placeablesCount=1
+            override fun premeasure(index:Int,constraints:Constraints) {
+                assertEquals(0,index)
+                assertEquals(bounds,constraints)
+                measures++
+            }
+            override fun dispose()=fail("The layout owns this slot")
+        }
+        val interrupted=CustomizeWarmup()
+        interrupted.pending=slot
+        interrupted.premeasureIfIdle(false,bounds)
+        assertFalse(interrupted.finished)
+        assertSame(slot,interrupted.pending)
+        assertEquals(0,measures)
+        interrupted.premeasureIfIdle(true,bounds)
+        interrupted.premeasureIfIdle(true,bounds)
+        assertTrue(interrupted.finished)
+        assertNull(interrupted.pending)
+        assertEquals(1,measures)
+
+        val opened=CustomizeWarmup()
+        opened.pending=slot
+        opened.finish()
+        opened.premeasureIfIdle(true,bounds)
+        assertNull(opened.pending)
+        assertEquals(1,measures)
+    }
+
+    @Test fun swipeDuringEarlyEditLeavesCustomizeUsableAndLayoutUnchanged() {
+        val original=requireNotNull(model.layout)
+        val right=device.displayWidth*85/100
+        val left=device.displayWidth*15/100
+        val y=device.displayHeight*7/10
+        Configurator.getInstance().waitForIdleTimeout=0
+        try {
+            // No tree lookup or idle wait between the hold and the swipe.
+            assertTrue(device.swipe(right,y,right,y,119))
+            assertTrue(device.swipe(right,y,left,y,22))
+            visible(R.string.library)
+            Thread.sleep(450)
+            assertTrue(device.swipe(left,y,right,y,22))
+            visible(R.string.customize)
+            Thread.sleep(550)
+            assertFalse(device.hasObject(By.text(context.getString(R.string.preview_theme))))
+            visible(R.string.customize).click()
+            visible(R.string.preview_theme)
+            device.pressBack()
+            visible(R.string.customize)
+            device.pressBack()
+            visible(R.string.search)
+            assertEquals(original,model.layout)
+        } finally { Configurator.getInstance().waitForIdleTimeout=1000 }
     }
 
     @Test fun immediateCustomizeAndReopenKeepsHiddenSheetOutOfHome() {

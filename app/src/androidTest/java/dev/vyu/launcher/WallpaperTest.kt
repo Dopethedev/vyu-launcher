@@ -12,6 +12,34 @@ import org.junit.Test
 import java.io.File
 
 class WallpaperTest {
+    @Test fun rapidReversalBorrowsOnlyLiveBuiltInsInOnePreview() = runBlocking {
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val index=PreviewWalls()
+        val first=prepare(context,"himal",180,400)
+        val second=prepare(context,"koi",180,400)
+        val third=prepare(context,"apex",180,400)
+        index.publish("tide",first.key,first)
+        // The next selection is decoding. Home still displays the last image.
+        index.trim("tide",second.key,true)
+        assertNull(index[first.key])
+        assertSame(first,index.livePreset(first.key))
+        index.publish("tide",second.key,second)
+        // The outgoing side of the fade is also still in use.
+        index.trim("tide",first.key,true)
+        assertSame(first,index.livePreset(first.key))
+        assertSame(second,index.livePreset(second.key))
+        index.publish("tide",first.key,first)
+        index.trim("tide",third.key,true)
+        index.publish("tide",third.key,third)
+        assertNull(index.livePreset(second.key))
+        assertSame(first,index.livePreset(first.key))
+        assertNull(PreviewWalls().livePreset(first.key))
+        index.trim("tide","tide",false)
+        assertNull(index.livePreset(first.key))
+        assertNull(index.livePreset(third.key))
+        assertFalse(second.image.isRecycled)
+    }
+
     @Test fun savedWallpaperSurvivesPreviewWithoutRetainingOlderChoices() = runBlocking {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val index=PreviewWalls()
@@ -38,6 +66,7 @@ class WallpaperTest {
         val missing="sky-${java.util.UUID.randomUUID()}.jpg"
         index.publish("dawn",missing,prepare(context,missing,180,400))
         assertNull(index[missing])
+        assertNull(index.livePreset(missing))
     }
 
     @Test fun exactPhotoSizeKeepsAnOpaqueLiveImageAndUnshadedGlass() = runBlocking {
@@ -62,6 +91,7 @@ class WallpaperTest {
             index.publish("tide",name,photo)
             index.trim("tide","dawn",true)
             assertNull(index[name])
+            assertNull(index.livePreset(name))
         } finally { PhotoVault(context).delete(name) }
         Unit
     }

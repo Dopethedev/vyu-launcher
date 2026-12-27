@@ -85,8 +85,28 @@ private fun CustomizeHost(ui:Session,entry:Animatable<Float,AnimationVector1D>) 
     }
 }
 
-// Work on the same slot that will be displayed. It is never placed, focusable
-// or accessible during preparation. Stop on a swipe, drag or another panel.
+// apply() and premeasure() run on different frames. A swipe between them
+// cancels the coroutine, but the layout still owns the unplaced slot.
+// Retain its handle for the next idle frame, without composing it twice.
+internal class CustomizeWarmup {
+    var pending:SubcomposeLayoutState.PrecomposedSlotHandle?=null
+    var finished=false
+        private set
+
+    fun finish() {
+        pending=null
+        finished=true
+    }
+
+    fun premeasureIfIdle(idle:Boolean,bounds:Constraints) {
+        val slot=pending ?: return
+        if(!idle || slot.placeablesCount==0) return
+        slot.premeasure(0,bounds)
+        finish()
+    }
+}
+
+// The slot is never placed, focusable or accessible during preparation.
 @Composable
 private fun WarmCustomize(
     ui:Session, slots:SubcomposeLayoutState, visible:State<Boolean>,
@@ -96,35 +116,33 @@ private fun WarmCustomize(
         ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
             ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
     } }
-    var prepared by remember { mutableStateOf(false) }
-    LaunchedEffect(available,visible.value,bounds) {
-        if(visible.value) prepared=true
-        if(!available || prepared) return@LaunchedEffect
+    val warm=remember(slots,bounds) { CustomizeWarmup() }
+    LaunchedEffect(available,visible.value,warm) {
+        if(visible.value) warm.finish()
+        if(!available || warm.finished) return@LaunchedEffect
         // Start just after the toolbar's first frame. Waiting until the end
         // of the edit cue made quick taps pay for the entire sheet at once.
         withFrameNanos { }
         if(visible.value || !available) return@LaunchedEffect
-        val work=slots.createPausedPrecomposition(Panel.Customize,content)
-        var applied=false
-        try {
-            while(!work.isComplete) {
-                withFrameNanos { }
-                if(visible.value || !available) return@LaunchedEffect
-                if(!work.isComplete) {
+        if(warm.pending==null) {
+            val work=slots.createPausedPrecomposition(Panel.Customize,content)
+            try {
+                while(!work.isComplete) {
+                    withFrameNanos { }
+                    if(visible.value || !available) return@LaunchedEffect
+                    if(work.isComplete) break
                     val start=System.nanoTime()
                     work.resume { System.nanoTime()-start>=2_000_000L }
                 }
+                warm.pending=work.apply()
+            } finally {
+                // A tap can arrive between slices. Let subcompose adopt that
+                // partial slot instead of cancelling it just before measurement.
+                if(warm.pending==null && !visible.value) work.cancel()
             }
-            val slot=work.apply()
-            applied=true
-            prepared=true
             withFrameNanos { }
-            if(available && !visible.value && slot.placeablesCount>0) slot.premeasure(0,bounds)
-        } finally {
-            // A tap can arrive between slices. Let subcompose adopt that
-            // partial slot instead of cancelling it just before measurement.
-            if(!applied && !visible.value) work.cancel()
         }
+        warm.premeasureIfIdle(available && !visible.value,bounds)
     }
 }
 

@@ -92,10 +92,11 @@ class Trial:
                    f'dumpsys gfxinfo {PACKAGE} framestats >/data/local/tmp/vyu-before.txt; '
                    'input tap 275 2079')
         time.sleep(1.2)
-        split = max(int(line.split(',')[2]) for line in
-                    self.shell('cat /data/local/tmp/vyu-before.txt').splitlines()
-                    if line.startswith('0,'))
+        before = frame_stats(self.shell('cat /data/local/tmp/vyu-before.txt'))
+        split = max(row[0] for row in before)
         frames = frame_stats(self.shell(f'dumpsys gfxinfo {PACKAGE} framestats'))
+        if not any(row[0] == split for row in frames):
+            raise RuntimeError('Lost the Edit frame boundary')
         sheet = self.memory()
         if not {'Preview', 'Cancel'}.issubset(self.labels()):
             raise RuntimeError('Customize failed to open at the fixture coordinates')
@@ -108,6 +109,16 @@ class Trial:
             data = [stage, *self.memory()]
             writer.writerow(data)
             print(data, flush=True)
+
+        actions = []
+
+        def action(name, command, settle=.85):
+            self.shell(f'dumpsys gfxinfo {PACKAGE} reset >/dev/null; input {command}')
+            time.sleep(settle)
+            data = frame_stats(self.shell(f'dumpsys gfxinfo {PACKAGE} framestats'))
+            if not data:
+                raise RuntimeError('No rendered frames for ' + name)
+            actions.append(dict(name=name, frames=data))
 
         self.launch()
         time.sleep(.5)
@@ -123,11 +134,18 @@ class Trial:
         if 'Koi' not in cards:
             self.tap(cards['Studio'])
             cards = self.labels()
-        for name in ['Himal', 'Koi', 'Apex', 'Echo', 'Koi', 'Himal', 'Echo']:
-            self.tap(cards[name])
+        for index, name in enumerate(['Himal', 'Koi', 'Apex', 'Echo', 'Koi', 'Himal', 'Echo']):
+            left, top, right, bottom = cards[name]
+            if bottom >= 2300:
+                raise RuntimeError('Theme not fully visible')
+            action(name, f'tap {(left + right)//2} {(top + bottom)//2}')
             checkpoint(name)
-            if name == 'Apex':
-                self.capture('apex')
+            if index in (1, 2):
+                self.capture(name.lower())
+        for _ in range(2):
+            action('ScrollDown', 'swipe 539 2020 539 1150 650', .6)
+            action('ScrollUp', 'swipe 539 1150 539 2020 650', .6)
+        self.out.with_name(self.out.name + '-actions.json').write_text(json.dumps(actions))
         time.sleep(2.5)
         checkpoint('Settled')
         if 'Cancel' not in self.labels():

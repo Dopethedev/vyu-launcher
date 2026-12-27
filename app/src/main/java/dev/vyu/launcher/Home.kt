@@ -70,8 +70,6 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         val waiting=wall!=null && wall?.key!=requested.wall
         val look=if(waiting) displayed else requested
         if(!waiting) SideEffect { displayed=requested }
-        val paper=wall?.key==Preset.Koi.wall
-        if(paper) PaperSystemBars(activity,ui)
         var lastHome by remember { mutableIntStateOf(homeSequence) }
         LaunchedEffect(homeSequence) {
             if(lastHome!=homeSequence) { ui.home(); lastHome=homeSequence }
@@ -327,14 +325,36 @@ private fun Backdrop(wall:Wallpaper?,guard:ScreenGuard,protect:Boolean) {
         }
     }
     ProtectWindow(guard,protect && (wall?.isPhoto==true || over?.isPhoto==true || under?.isPhoto==true))
-    val first=remember(under) { under?.image?.asImageBitmap() }
-    val second=remember(over) { over?.image?.asImageBitmap() }
-    Canvas(Modifier.fillMaxSize().graphicsLayer {}) {
-        val target=IntSize(size.width.roundToInt(),size.height.roundToInt())
-        if(second==null) drawRect(Color(0xff15224e)) else {
-            if(first!=null) drawImage(first,dstSize=target)
-            drawImage(second,dstSize=target,alpha=if(first==null) 1f else mix.value)
-        }
+    // Keep Android's icons readable during rapid reversals. Changing bar
+    // appearance now follows the visible print, off the first upload frame.
+    val paper by remember { derivedStateOf(structuralEqualityPolicy()) {
+        paperBars(under?.key,over?.key,mix.value)
+    } }
+    if(paper) {
+        val ui=LocalSession.current
+        PaperSystemBars(ui.activity,ui)
+    }
+    // Each layer contains exactly one opaque image. Animate the incoming
+    // layer's alpha without recording two full-screen draws every frame or
+    // allocating an intermediate texture. Keep the same layer at rest.
+    val first=under
+    val second=over
+    if(second==null) {
+        Spacer(Modifier.fillMaxSize().background(Color(0xff15224e)))
+    } else {
+        if(first!=null) WallpaperLayer(first,null)
+        WallpaperLayer(second,if(first!=null) mix else null)
+    }
+}
+
+@Composable
+private fun WallpaperLayer(wall:Wallpaper,opacity:Animatable<Float,AnimationVector1D>?) {
+    val bitmap=remember(wall.image) { wall.image.asImageBitmap() }
+    Canvas(Modifier.fillMaxSize().graphicsLayer {
+        compositingStrategy=CompositingStrategy.ModulateAlpha
+        alpha=opacity?.value ?: 1f
+    }) {
+        drawImage(bitmap,dstSize=IntSize(size.width.roundToInt(),size.height.roundToInt()))
     }
 }
 

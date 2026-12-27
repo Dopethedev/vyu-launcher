@@ -129,7 +129,10 @@ class Lens(bitmap: Bitmap,detail:Bitmap,w:Int,h:Int,shaded:Boolean) {
         shader.setFloatUniform("strength",strength)
         shader.setFloatUniform("clarity",clarity)
         paint.shader=shader
-        drawIntoCanvas { it.nativeCanvas.drawRoundRect(0f,0f,size.width,size.height,r,r,paint) }
+        // The parent clips the whole surface, including the tint and rim.
+        // Use one rectangular shader draw for every shape, from a circular
+        // Koi folder to the sheet. Radius still drives the optical profile.
+        drawIntoCanvas { it.nativeCanvas.drawRect(0f,0f,size.width,size.height,paint) }
     }
 }
 
@@ -159,16 +162,20 @@ fun Glass(
     val strength=animateFloatAsState(if(pressed) 1f else 0f, spring(.84f,410f),label="highlight")
     val soft=remember(wall){ wall?.soft?.asImageBitmap() }
     var failed by remember(wall) { mutableStateOf(false) }
-    val surface=modifier.onGloballyPositioned { if(!cacheSurface && transform==null && (plane==null || ui.cuePage<0 || origin==Offset.Zero)) {
+    val placed=if(cacheSurface || transform!=null) modifier else modifier.onGloballyPositioned {
+        if(plane==null || ui.cuePage<0 || origin==Offset.Zero) {
             val parent=plane?.root
             origin=if(plane!=null && parent!=null && parent.isAttached)
                 parent.localPositionOf(it,Offset.Zero)+plane.inset else it.localToRoot(Offset.Zero)
-        } }
+        }
+    }
+    val surface=placed
         .graphicsLayer {
             shadowElevation=Design.shadow.toPx()
             clip=true
             shape=if(radiusScale==null) outline else RoundedCornerShape(radius*radiusScale())
         }
+        // The node also shields empty areas of the sheet from outside taps.
         .then(if (!interactive) Modifier else Modifier.pointerInput(reduced,plane,cacheSurface) {
             if (!reduced && !cacheSurface) awaitEachGesture {
                 val down=awaitFirstDown(false,PointerEventPass.Initial)

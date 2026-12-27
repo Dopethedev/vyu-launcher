@@ -59,4 +59,7 @@ internal enum class Preset(
     }
 }
 
+internal fun paperBars(under:String?,over:String?,mix:Float):Boolean =
+    (if(under!=null && mix<.5f) under else over)==Preset.Koi.wall
+
 internal val LocalPalette = compositionLocalOf { Preset.Tide }
