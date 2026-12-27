@@ -13,7 +13,7 @@ Long-press empty space on Home, tap **Customize**, then **Studio**. Tapping a pr
 | Apex | Six parallel racing stripes, a checkered strip and track markings | Orange on graphite with tight 17% corners |
 | Echo | A saddle-shaped ring described by 172 overlapping ribs | Deep plum on lilac, 38% corners |
 
-The four new prints are original vector drawings expressed in [studio.mjs](tools/studio.mjs). A deterministic seed places texture and small details. The Android project carries the finished 1080 × 2400 WebP files. It needs no new permission, network access, live wallpaper service or runtime drawing library. The Android build never runs the artwork tool. To regenerate the prints separately, install Node, librsvg's `rsvg-convert` and FFmpeg with libwebp, then run the following from the project root.
+The four new prints are original vector drawings expressed in [studio.mjs](../tools/studio.mjs). A deterministic seed places texture and small details. The Android project carries the finished 1080 × 2400 WebP files. It needs no new permission, network access, live wallpaper service or runtime drawing library. The Android build never runs the artwork tool. To regenerate the prints separately, install Node, librsvg's `rsvg-convert` and FFmpeg with libwebp, then run the following from the project root.
 
 ```sh
 node tools/studio.mjs app/src/main/res/drawable-nodpi

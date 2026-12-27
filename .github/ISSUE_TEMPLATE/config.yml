@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Website & Downloads
+    url: https://dopethedev.github.io/vyu-launcher/
+    about: Preview Vyu Studio themes and download the latest signed APK.
+  - name: Security & Privacy Reporting
+    url: https://github.com/Dopethedev/vyu-launcher/security/advisories/new
+    about: Privately report a security or privacy vulnerability.

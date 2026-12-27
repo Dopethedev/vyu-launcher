@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest an improvement or Phase 2 feature for Vyu Launcher
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature idea
+      description: What problem would this solve, and how should it feel in Vyu?
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Offline & privacy considerations
+      description: Optional notes on how this fits Vyu's offline-first, ad-free design.
+    validations:
+      required: false

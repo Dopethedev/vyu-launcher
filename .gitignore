@@ -38,7 +38,5 @@ __pycache__/
 /app/release/
 /private/
 
-# Generated installation guide and local test captures.
-# The repository guide lives in .github/README.md.
-/README.md
+# Local test captures and private logs.
 /evidence/
