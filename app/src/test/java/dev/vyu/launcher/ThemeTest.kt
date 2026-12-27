@@ -1,10 +1,27 @@
 package dev.vyu.launcher
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.Density
 import java.io.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class ThemeTest {
+    @Test fun koiPlateStaysRoundOnMiniaturesAndLargeIcons() {
+        val disc=requireNotNull(Preset.Koi.plate).shape
+        for(px in listOf(0f, 12f, 29f, 64f, 127f, 208f, 512f)) {
+            val bounds=Size(px,px)
+            val radius=disc.topStart.toPx(bounds,Density(1f))
+            assertTrue(radius>=0f)
+            if(px>0f) assertTrue(radius<px/2f && px/2f-radius<=.063f)
+            assertEquals(radius,disc.bottomEnd.toPx(bounds,Density(3f)),0f)
+        }
+        for(preset in listOf(Preset.Himal,Preset.Apex,Preset.Echo)) {
+            val plate=requireNotNull(preset.plate)
+            assertEquals(plate.radius.toFloat(),plate.shape.topStart.toPx(Size(100f,120f),Density(2f)),.001f)
+        }
+    }
+
     @Test fun barContrastFollowsTheVisibleWallpaperDuringFadeAndCancel() {
         assertFalse(paperBars(null,null,1f))
         assertTrue(paperBars(null,"koi",0f))

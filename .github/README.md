@@ -4,9 +4,9 @@
 
 Vyu is an offline Android home screen with a floating glass dock, folders, app search and fourteen built-in themes. Open Vyu to try it before choosing it as the default Home app. Long-press empty space and select **Customize** to preview a theme. **Cancel** restores the saved look.
 
-**Private preview 1.10.3** · Android 8.0 and up · `dev.vyu.launcher`
+**Private preview 1.10.4** · Android 8.0 and up · `dev.vyu.launcher`
 
-Customize can finish preparing its controls after an interrupted swipe. Theme previews can reuse a recent built-in wallpaper while its image is still in memory. Vyu excludes imported photos from this reuse. During a fade, Vyu adjusts the incoming image layer and switches system icon contrast when the new wallpaper becomes dominant. Glass uses one rounded clip for the surface and its refraction.
+Vyu now draws Koi's round icon and folder masks with the same rounded-rectangle technique used for the other Studio presets. On supported devices Customize can reuse one small graphics layer for the four icon samples during scrolling. The cache is disabled on devices Android classifies as low RAM and on oversized rows.
 
 ## Studio
 
@@ -32,20 +32,31 @@ Keep signing credentials, APKs, raw device logs and screen captures out of Git. 
 
 ## Test status
 
-Vyu 1.10.3 passed 42 JVM tests, 53 Android 8 checks and 54 Android 15 checks. The monochrome icon comparison requires Android 13 or later. On Android 15, the Library category test passed in a separate run with enough apps to show the overflow tile. Lint found zero errors and 14 warnings.
+Vyu 1.10.4 passed 43 JVM tests, 53 Android 8 checks and 54 Android 15 checks. The monochrome icon comparison requires Android 13 or later. The Android 15 Library category check passed separately with an overflow tile visible. Lint found zero errors and 14 warnings.
 
-Across seven theme changes on a 60 Hz Android 15 emulator, the median of the busiest UI thread frames fell from 4.41 to 3.47 ms compared with 1.10.2. The first Koi selection had a longer renderer frame, increasing from 36.32 to 46.43 ms. The median longest frame opening Customize stayed at 33.4 ms across eight trials per version. The highest sampled native allocation during theme changes stayed at 55.5 MiB. These trials show no clear improvement in opening time or total memory.
+### Galaxy M32 at 90 Hz
 
-During a 15-minute emulator run the same Vyu process completed 27 cycles with no recorded crash or Android “app not responding” event. The host interrupted the driver briefly and it resumed against that process. Five outward App Library gestures required a second swipe. Post-cycle memory samples ranged from 77.2 to 86.9 MiB PSS.
+Both optimized previews ran on the same Galaxy M32 with Android 13. Vyu remained the default Home app. The 24 visible Home and dock positions matched after updating, previewing themes and cancelling. The phone completed all eight ordinary page swipes on the first attempt in both versions.
 
-The last physical test used **1.10.2** on a Galaxy M32 running Android 13 at 90 Hz. Edit swipes averaged 87.8 FPS and Customize scrolling averaged 80.8 FPS. The first quick Customize opening after the update had a 345 ms display gap. The first Koi switch had a 333 ms gap. The 1.10.3 emulator run could not reproduce those stalls. Keep 1.10.3 in private testing until physical checks cover the first opening, theme changes, paging, sustained memory, heat and battery use. A 120 Hz phone is also needed to verify the higher refresh rate.
+| Measurement | 1.10.3 | 1.10.4 |
+| --- | ---: | ---: |
+| Edit swipes | 88.7 FPS | 87.1 FPS |
+| Customize scrolling | 79.0 FPS | 84.2 FPS |
+| First Customize opening, longest presentation gap | 356 ms | 345 ms |
+| Second opening, longest presentation gap | 56 ms | 189 ms |
+| First Koi style applied to the loaded Koi wallpaper, longest renderer frame | 514 ms | 206 ms |
+| Theme selection, highest sampled process memory | 216.2 MiB | 216.7 MiB |
+
+These short trials show mixed results. Frame rates pool display intervals within four gestures. The Koi styling comparison uses one selection per build, after separately choosing the wallpaper. The rendering metric includes work that elapsed before the first new image was visible. Memory is proportional set size. Battery temperature rose from 22.3 to 24.3 °C across the two runs and the phone reported no thermal throttling at the sample times.
+
+Keep the preview private. The first Customize opening can still stall, and the launcher did not sustain 90 FPS. Battery drain without USB charging, longer thermal tests and 120 Hz hardware remain unverified.
 
 ## Performance checks
 
 The [Customize benchmark](../tools/customize-benchmark.py) and [stability test](../tools/preview-stability.py) use a disposable English API 35 emulator with Apex saved, a 1080 × 2400 display, 337 dpi and 1.3× text. Place a folder called Daily in the second Home slot and keep the grid empty at (520, 1700). Customize should be centered near (275, 2079) in Edit. Use sample apps only. Start the optimized preview unlocked on Home. The benchmark restarts Vyu and captures the Customize view. The stability test runs for about 15 minutes. Use a fresh prefix and CSV path for each run.
 
 ```sh
-python3 tools/customize-benchmark.py emulator-5584 evidence/v1103-timing
+python3 tools/customize-benchmark.py emulator-5584 evidence/v1104-timing
 python3 tools/preview-stability.py emulator-5584 evidence/Stability.csv
 ```
 

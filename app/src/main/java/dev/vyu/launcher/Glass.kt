@@ -145,7 +145,8 @@ val LocalViewport=staticCompositionLocalOf { IntSize.Zero }
 @Composable
 fun Glass(
     modifier:Modifier = Modifier, radius:Dp=Design.corner, dense:Boolean=false,
-    transform:(()->Rect)?=null, radiusScale:(()->Float)?=null, interactive:Boolean=true, sheetAnchor:(()->Offset)?=null, content:@Composable BoxScope.()->Unit
+    transform:(()->Rect)?=null, radiusScale:(()->Float)?=null, interactive:Boolean=true, sheetAnchor:(()->Offset)?=null,
+    clipShape:Shape?=null, content:@Composable BoxScope.()->Unit
 ) {
     val cacheSurface=sheetAnchor!=null
     val plane=LocalPlane.current
@@ -173,7 +174,7 @@ fun Glass(
         .graphicsLayer {
             shadowElevation=Design.shadow.toPx()
             clip=true
-            shape=if(radiusScale==null) outline else RoundedCornerShape(radius*radiusScale())
+            shape=if(radiusScale==null) clipShape ?: outline else RoundedCornerShape(radius*radiusScale())
         }
         // The node also shields empty areas of the sheet from outside taps.
         .then(if (!interactive) Modifier else Modifier.pointerInput(reduced,plane,cacheSurface) {

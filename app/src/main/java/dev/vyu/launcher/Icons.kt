@@ -33,7 +33,14 @@ internal fun printFor(wall:String)=when {
 }
 internal val LocalPrint=compositionLocalOf { Print.Regular }
 internal val LocalPlate=compositionLocalOf<Plate?> { null }
-private val Plate.shape get()=RoundedCornerShape(radius)
+// Exact half-width corners can select a different clip program on the M32.
+// Keep the same round-rect path as the other Studio presets. The inset is a
+// fraction of a physical pixel, independent of density or miniature size.
+private val discOutline=RoundedCornerShape(object:CornerSize {
+    override fun toPx(shapeSize:Size,density:Density) =
+        (shapeSize.minDimension*.5f - 1f/16f).coerceAtLeast(0f)
+})
+internal val Plate.shape get()=if(radius==50) discOutline else RoundedCornerShape(radius)
 
 private val MiniMask=RoundedCornerShape(29)
 private val mask=GenericShape { s,_ ->
@@ -203,7 +210,8 @@ fun Face(tile:Tile,size:Dp) {
     val catalog=LocalInventory.current
     when {
         tile.id==CLOCK -> ClockFace(size)
-        tile.folder -> Glass(Modifier.size(size),size*((LocalPlate.current?.radius ?: 29)/100f)) {
+        tile.folder -> Glass(Modifier.size(size),size*((LocalPlate.current?.radius ?: 29)/100f),
+            clipShape=if(LocalPlate.current?.radius==50) discOutline else null) {
             val count = tile.children.size
             val compact = count <= 4
             val columns = if (compact) 2 else 3

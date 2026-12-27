@@ -515,7 +515,14 @@ private fun IconOptions(look: Look) {
     val ui=LocalSession.current
     Text(stringResource(R.string.styles),Modifier.padding(top=8.dp,bottom=4.dp),fontWeight=FontWeight.SemiBold,fontSize=17.sp)
     val preview=LocalInventory.current.values.firstOrNull()
-    Row(Modifier.fillMaxWidth().selectableGroup(),horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+    // Keep the four icon samples together as the sheet slides. This short
+    // row contains filtered bitmaps, path clips and several gradient rims.
+    // The scroll viewport and its other controls stay out of this texture.
+    val lowRam=remember { ui.activity.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice }
+    Row(Modifier.fillMaxWidth().selectableGroup().graphicsLayer {
+        if(!lowRam && size.width*size.height<=320_000f && size.maxDimension<=2048f)
+            compositingStrategy=CompositingStrategy.Offscreen
+    },horizontalArrangement=Arrangement.spacedBy(4.dp)) {
         val labels=listOf(R.string.default_style,R.string.dark,R.string.clear,R.string.tinted)
         Finish.entries.forEachIndexed { index,style ->
             val active=look.style==style

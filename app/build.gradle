@@ -10,8 +10,8 @@ android {
         applicationId 'dev.vyu.launcher'
         minSdk 26
         targetSdk 37
-        versionCode 15
-        versionName '1.10.3'
+        versionCode 16
+        versionName '1.10.4'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     buildFeatures { compose true }
