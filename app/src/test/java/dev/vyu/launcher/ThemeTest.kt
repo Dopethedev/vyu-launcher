@@ -2,6 +2,7 @@ package dev.vyu.launcher
 
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.sp
 import java.io.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -133,5 +134,49 @@ class ThemeTest {
         assertFalse(Preset.Volt.matches(volt.copy(style=Finish.Clear)))
         assertFalse(Preset.Orbit.matches(volt.copy(wall="orbit")))
         assertTrue(Preset.Orbit.matches(Preset.Orbit.applyTo(volt).copy(hue=209)))
+    }
+
+    @Test fun fastStepAutoSizeProbesTopOnceAndMatchesStepBased() {
+        fun referenceStepBased(minPx: Float, maxPx: Float, stepPx: Float, overflows: (Float) -> Boolean): Float {
+            var min = minPx
+            var max = maxPx
+            var cur = (min + max) / 2f
+            while (max - min >= stepPx) {
+                if (overflows(cur)) max = cur else min = cur
+                cur = (min + max) / 2f
+            }
+            cur = kotlin.math.floor(((min - minPx) / stepPx).toDouble()).toFloat() * stepPx + minPx
+            if (cur + stepPx <= maxPx && !overflows(cur + stepPx)) cur += stepPx
+            return cur
+        }
+
+        val densities = listOf(2.0f, 337f / 160f, 2.625f, 3.0f)
+        val scales = listOf(1.0f, 1.3f)
+        val ranges = listOf(8f to 14f, 9f to 13f, 9f to 14f, 9f to 12f)
+        for (d in densities) for (fs in scales) {
+            val factor = d * fs
+            val stepPx = 0.25f * factor
+            for ((minSp, maxSp) in ranges) {
+                val minPx = minSp * factor
+                val maxPx = maxSp * factor
+                var probes = 0
+                val topFast = resolveFastStepPx(minPx, maxPx, stepPx) { probes++; false }
+                val topRef = referenceStepBased(minPx, maxPx, stepPx) { false }
+                assertEquals("Fitting label must probe once", 1, probes)
+                assertEquals(topRef, topFast, 1e-4f)
+
+                for (k in 0..32) {
+                    val limit = minPx + (maxPx - minPx) * k / 32f
+                    val fast = resolveFastStepPx(minPx, maxPx, stepPx) { it > limit }
+                    val ref = referenceStepBased(minPx, maxPx, stepPx) { it > limit }
+                    assertEquals("Mismatch at d=$d fs=$fs [$minSp,$maxSp] limit=$limit", ref, fast, 1e-4f)
+                }
+            }
+        }
+        assertEquals(20f, resolveFastStepPx(20f, 20f, 1f) { error("No probe needed") }, 0f)
+        assertEquals(20f, resolveFastStepPx(20f, 30f, 0f) { error("No probe needed") }, 0f)
+        assertEquals(FastStepAutoSize(8.sp, 14.sp), FastStepAutoSize(8.sp, 14.sp, 0.25.sp))
+        assertEquals(FastStepAutoSize(8.sp, 14.sp).hashCode(), FastStepAutoSize(8.sp, 14.sp, 0.25.sp).hashCode())
+        assertNotEquals(FastStepAutoSize(8.sp, 14.sp), FastStepAutoSize(9.sp, 14.sp))
     }
 }

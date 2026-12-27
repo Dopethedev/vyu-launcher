@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.coroutines.launch
 
 private val softText = Color.White.copy(.79f)
 
@@ -42,6 +43,47 @@ internal fun SettingsPanel() {
     BackHandler(controls && ui.panel==Panel.Settings) { controls=false }
     var held by remember { mutableStateOf(false) }
     val chooser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { }
+    val scope = rememberCoroutineScope()
+    var backupBusy by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<ReconciledBackup?>(null) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream")
+    ) { uri ->
+        if (uri == null || backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        val snapshot = ui.home
+        ui.scope.launch {
+            try {
+                val saved = exportBackupToUri(activity, uri, snapshot)
+                ui.model.message(if (saved) R.string.backup_exported else R.string.backup_export_failed)
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null || backupBusy) return@rememberLauncherForActivityResult
+        if (ui.model.removingPhotos) {
+            ui.model.message(R.string.backup_busy)
+            return@rememberLauncherForActivityResult
+        }
+        backupBusy = true
+        scope.launch {
+            try {
+                val decoded = importBackupFromUri(activity, uri)
+                when {
+                    decoded == null -> ui.model.message(R.string.backup_invalid)
+                    ui.model.removingPhotos -> ui.model.message(R.string.backup_busy)
+                    ui.panel == Panel.Settings ->
+                        pendingRestore = reconcileBackup(decoded, ui.model.inventory, ui.capacity)
+                }
+            } finally {
+                backupBusy = false
+            }
+        }
+    }
     LifecycleResumeEffect(Unit) {
         held = activity.isDefaultHome()
         onPauseOrDispose { }
@@ -141,6 +183,24 @@ internal fun SettingsPanel() {
                 Setting(R.string.reduce,look.reduced) { save { it.copy(reduced=!it.reduced) } }
             }
             if (!look.showStatus) Footnote(R.string.status_hint)
+            Section(R.string.backup_section) {
+                Setting(R.string.export_layout) {
+                    if (backupBusy) return@Setting
+                    runCatching { exportLauncher.launch(BACKUP_FILE_NAME) }
+                        .onFailure { ui.model.message(R.string.backup_export_failed) }
+                }
+                DividerLine()
+                Setting(R.string.import_layout) {
+                    if (backupBusy) return@Setting
+                    if (ui.model.removingPhotos) {
+                        ui.model.message(R.string.backup_busy)
+                        return@Setting
+                    }
+                    runCatching { importLauncher.launch(arrayOf("*/*")) }
+                        .onFailure { ui.model.message(R.string.backup_open_failed) }
+                }
+            }
+            Footnote(R.string.backup_hint)
             Section(R.string.device_controls) {
                 if (!held) {
                     Setting(R.string.home) { requestRole(activity.homeRequest()) }
@@ -156,6 +216,93 @@ internal fun SettingsPanel() {
             if (held) Footnote(R.string.is_home)
             Footnote(R.string.restore)
             Footnote(R.string.privacy)
+        }
+    }
+    if (ui.panel == Panel.Settings) {
+        pendingRestore?.let { preview ->
+            val shortcutsText = pluralStringResource(
+                R.plurals.backup_shortcuts, preview.shortcuts, preview.shortcuts
+            )
+            val foldersText = pluralStringResource(
+                R.plurals.backup_folders, preview.folders, preview.folders
+            )
+            val summary = if (preview.folders > 0) {
+                stringResource(R.string.organize_pair, shortcutsText, foldersText)
+            } else {
+                shortcutsText
+            }
+            AlertDialog(
+                onDismissRequest = { pendingRestore = null },
+                title = {
+                    Text(
+                        stringResource(R.string.backup_restore_title),
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                },
+                text = {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(summary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            stringResource(
+                                R.string.backup_restore_theme,
+                                stringResource(preview.themeLabelRes)
+                            ),
+                            fontSize = 14.sp,
+                            color = softText
+                        )
+                        if (preview.skippedApps > 0) {
+                            Text(
+                                pluralStringResource(
+                                    R.plurals.backup_skipped,
+                                    preview.skippedApps,
+                                    preview.skippedApps
+                                ),
+                                fontSize = 14.sp,
+                                lineHeight = 19.sp,
+                                color = Color(0xffffd89c)
+                            )
+                        }
+                        Text(
+                            stringResource(R.string.backup_restore_undo),
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = softText
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        pendingRestore = null
+                        if (ui.model.removingPhotos) {
+                            ui.model.message(R.string.backup_busy)
+                            return@TextButton
+                        }
+                        if (ui.home != preview.layout) ui.change(preview.layout)
+                        ui.editing = false
+                        ui.model.message(R.string.backup_restored)
+                        if (ui.panel == Panel.Settings) ui.back()
+                        val capacity = ui.capacity.coerceAtLeast(1)
+                        val newPages = (preview.layout.pagesSize + capacity - 1) / capacity
+                        if (ui.pager.currentPage >= newPages) ui.go(0)
+                    }) {
+                        Text(
+                            stringResource(R.string.backup_restore_action),
+                            color = accent,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingRestore = null }) {
+                        Text(stringResource(R.string.cancel), color = accent)
+                    }
+                },
+                containerColor = Color(0xff132136)
+            )
         }
     }
 }
@@ -284,6 +431,10 @@ private fun SettingMark(label: Int) {
             moveTo(2f,10.5f); lineTo(12f,2.5f); lineTo(22f,10.5f)
             moveTo(4.5f,9f); lineTo(4.5f,21f); lineTo(19.5f,21f); lineTo(19.5f,9f)
         }
+        val tray=Path().apply {
+            moveTo(4f,14.5f); lineTo(4f,18.5f); quadraticTo(4f,20.5f,6f,20.5f)
+            lineTo(18f,20.5f); quadraticTo(20f,20.5f,20f,18.5f); lineTo(20f,14.5f)
+        }
         onDrawBehind {
             scale(size.width/24f,pivot=Offset.Zero) {
                 when (label) {
@@ -317,6 +468,18 @@ private fun SettingMark(label: Int) {
                     R.string.reduce -> {
                         drawCircle(ink,7f,Offset(9f,9f),style=line)
                         drawCircle(ink,7f,Offset(15f,15f),style=line)
+                    }
+                    R.string.export_layout -> {
+                        drawPath(tray,ink,style=line)
+                        drawLine(ink,Offset(12f,15.5f),Offset(12f,3.5f),1.85f,StrokeCap.Round)
+                        drawLine(ink,Offset(7.5f,8f),Offset(12f,3.5f),1.85f,StrokeCap.Round)
+                        drawLine(ink,Offset(16.5f,8f),Offset(12f,3.5f),1.85f,StrokeCap.Round)
+                    }
+                    R.string.import_layout -> {
+                        drawPath(tray,ink,style=line)
+                        drawLine(ink,Offset(12f,3.5f),Offset(12f,15.5f),1.85f,StrokeCap.Round)
+                        drawLine(ink,Offset(7.5f,11f),Offset(12f,15.5f),1.85f,StrokeCap.Round)
+                        drawLine(ink,Offset(16.5f,11f),Offset(12f,15.5f),1.85f,StrokeCap.Round)
                     }
                     R.string.open_android -> {
                         for (i in 0..2) {

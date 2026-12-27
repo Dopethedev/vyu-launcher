@@ -236,7 +236,10 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                                 plane.root=it
                             }) {
                                 if(page==pages) Box(Modifier.fillMaxSize().graphicsLayer {
-                                    if(cachePages) compositingStrategy=CompositingStrategy.Offscreen
+                                    // Library is hidden and non-swipeable while Customize is open or
+                                    // dismissing. Release its full-screen FBO so both never coexist.
+                                    compositingStrategy=if(cachePages && ui.panel!=Panel.Customize && ui.retainedPanel!=Panel.Customize)
+                                        CompositingStrategy.Offscreen else CompositingStrategy.Auto
                                 }) {
                                     val previewLibrary by remember(pages) { derivedStateOf {
                                         ui.draft!=null && ui.pager.currentPage==pages

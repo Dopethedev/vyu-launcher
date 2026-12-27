@@ -8,6 +8,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.modifiers.TextAutoSizeLayoutScope
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
 import androidx.compose.foundation.selection.selectable
@@ -30,6 +31,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
@@ -37,10 +40,91 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
 import kotlin.math.roundToInt
 
-private val TabAutoSize = TextAutoSize.StepBased(8.sp, 14.sp)
-private val CardAutoSize = TextAutoSize.StepBased(9.sp, 13.sp)
-private val ActionAutoSize = TextAutoSize.StepBased(9.sp, 14.sp)
-private val StyleAutoSize = TextAutoSize.StepBased(9.sp, 12.sp)
+// Probe the exact top step-grid candidate first so fitting labels measure in
+// one pass instead of binary-searching from the midpoint. Fall back to the
+// exact StepBased search whenever that top size overflows.
+internal inline fun resolveFastStepPx(
+    minPx: Float,
+    maxPx: Float,
+    stepPx: Float,
+    overflows: (Float) -> Boolean
+): Float {
+    if (stepPx <= 0f || maxPx <= minPx) return minPx
+    var simLo = minPx
+    while (maxPx - simLo >= stepPx) {
+        val mid = (simLo + maxPx) / 2f
+        if (mid <= simLo) break
+        simLo = mid
+    }
+    var topPx = kotlin.math.floor(((simLo - minPx) / stepPx).toDouble()).toFloat() * stepPx + minPx
+    if (topPx + stepPx <= maxPx) topPx += stepPx
+    if (!overflows(topPx)) return topPx
+
+    var min = minPx
+    var max = maxPx
+    var current = (min + max) / 2f
+    while (max - min >= stepPx) {
+        if (current <= min || current >= max) break
+        if (overflows(current)) max = current else min = current
+        current = (min + max) / 2f
+    }
+    current = kotlin.math.floor(((min - minPx) / stepPx).toDouble()).toFloat() * stepPx + minPx
+    if (current + stepPx <= maxPx && current + stepPx < topPx && !overflows(current + stepPx)) {
+        current += stepPx
+    }
+    return current
+}
+
+internal class FastStepAutoSize(
+    private val minFontSize: TextUnit,
+    private val maxFontSize: TextUnit,
+    private val stepSize: TextUnit = 0.25.sp
+) : TextAutoSize {
+    init {
+        require(minFontSize != TextUnit.Unspecified && maxFontSize != TextUnit.Unspecified && stepSize != TextUnit.Unspecified)
+        require(minFontSize.value >= 0f && maxFontSize.value >= 0f && stepSize.value > 0f)
+    }
+
+    override fun TextAutoSizeLayoutScope.getFontSize(
+        constraints: Constraints,
+        text: AnnotatedString
+    ): TextUnit {
+        val px = resolveFastStepPx(minFontSize.toPx(), maxFontSize.toPx(), stepSize.toPx()) { candidate ->
+            performLayout(constraints, text, candidate.toSp()).didOverflow()
+        }
+        return px.toSp()
+    }
+
+    private fun TextLayoutResult.didOverflow(): Boolean = when (layoutInput.overflow) {
+        TextOverflow.Clip, TextOverflow.Visible -> didOverflowWidth || didOverflowHeight
+        TextOverflow.StartEllipsis, TextOverflow.MiddleEllipsis, TextOverflow.Ellipsis -> when (lineCount) {
+            0 -> false
+            1 -> isLineEllipsized(0)
+            else -> if (layoutInput.overflow == TextOverflow.Ellipsis) isLineEllipsized(lineCount - 1)
+                else didOverflowWidth || didOverflowHeight
+        }
+        else -> didOverflowWidth || didOverflowHeight
+    }
+
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is FastStepAutoSize &&
+            minFontSize == other.minFontSize &&
+            maxFontSize == other.maxFontSize &&
+            stepSize == other.stepSize)
+
+    override fun hashCode(): Int {
+        var result = minFontSize.hashCode()
+        result = 31 * result + maxFontSize.hashCode()
+        result = 31 * result + stepSize.hashCode()
+        return result
+    }
+}
+
+private val TabAutoSize = FastStepAutoSize(8.sp, 14.sp)
+private val CardAutoSize = FastStepAutoSize(9.sp, 13.sp)
+private val ActionAutoSize = FastStepAutoSize(9.sp, 14.sp)
+private val StyleAutoSize = FastStepAutoSize(9.sp, 12.sp)
+private val IconStyleLabels = listOf(R.string.default_style, R.string.dark, R.string.clear, R.string.tinted)
 private val CardShape = RoundedCornerShape(17.dp)
 private val RainbowTones = List(7) { Color.hsv(it * 60f, .78f, 1f) }
 private val RainbowTonesRtl = RainbowTones.asReversed()
@@ -172,6 +256,9 @@ private fun WarmCustomize(
             withFrameNanos { }
         }
         snapshotFlow { available && ui.cuePage<0 && !visible.value }.first { it }
+        // Let the pager or edit cue present its final settling frame before measuring.
+        withFrameNanos { }
+        withFrameNanos { }
         warm.premeasureIfIdle(available && ui.cuePage<0 && !visible.value,bounds)
     }
 }
@@ -209,17 +296,10 @@ private fun PanelContent(
     val placement=if(customize) Modifier.onGloballyPositioned {
         if(hidden?.value!=true) anchor=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
     } else Modifier
-    val hideLayer=if(customize) Modifier.graphicsLayer {
-        if(hidden?.value==true) {
-            clip=true
-            translationY=size.height+112.dp.toPx()
-            alpha=0f
-        }
-    } else Modifier
     val overlayGuard=if(isHidden) Modifier else Modifier.guardOverlay(panel to preview) {
         ui.panel==panel && ui.themePreview==preview
     }
-    Box(Modifier.fillMaxSize().then(placement).then(hideLayer).then(access).then(focusGuard)
+    Box(Modifier.fillMaxSize().then(placement).then(access).then(focusGuard)
         .then(overlayGuard),contentAlignment=if(customize) Alignment.BottomCenter else Alignment.Center) {
         // Back can arrive between down and up, before the next composition.
         // The old target must not dismiss a newly exposed surface as well.
@@ -227,17 +307,21 @@ private fun PanelContent(
             if(ui.panel==panel && !ui.themePreview) ui.back()
         })
         val sheetAccess=if(preview) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+        val cacheSheet=remember(customize,hidden) {
+            if(customize && hidden!=null) ({ !hidden.value }) else null
+        }
         Glass(sheetAccess.graphicsLayer {
             val p=entry.value
             val fold=tucked.value.coerceIn(0f,1f)
             if(customize) {
+                val hide=hidden?.value==true
                 // Slide the opaque sheet as a unit. Blending it through an
                 // extra full-panel texture also repainted the rim each frame.
                 // The sheet is laid out inside system bars. Move its top edge
                 // and shadow past the navigation inset during full preview.
                 val bottom=systemBars.getBottom(this)
-                translationY=(1f-p+fold)*(size.height+bottom+Design.shadow.toPx())
-                if(fold>=1f || p<=0f) alpha=0f
+                translationY=(if(hide) 1f else 1f-p+fold)*(size.height+bottom+Design.shadow.toPx())
+                if(hide || fold>=1f || p<=0f) alpha=0f
             } else {
                 alpha=p.coerceIn(0f,1f)
                 scaleX=1f-(1f-p)*.10f
@@ -251,7 +335,8 @@ private fun PanelContent(
                 if(hidden?.value!=true && ui.panel==Panel.Customize && ui.sheetSize!=it.size) ui.sheetSize=it.size
             } else Modifier),
             34.dp,true,
-            sheetAnchor=if(customize) ({ anchor }) else null) {
+            sheetAnchor=if(customize) ({ anchor }) else null,
+            cacheOffscreen=cacheSheet) {
             if (panel==Panel.Settings) SettingsPanel()
             else if (panel==Panel.Organize) OrganizePanel()
             else if (customize) Customize(hidden) else Column(
@@ -586,7 +671,7 @@ private fun Customize(hidden:State<Boolean>?) {
                 pending=null
                 ui.editDraft { if(wallpaperOnly) it.copy(wall=preset.wall) else preset.applyTo(it) }
             }
-            IconOptions(look)
+            IconOptions(look,hidden)
             Line(R.string.photo,look.wall.startsWith("sky-")) {
                 if (ui.panel==Panel.Customize && ui.draft!=null && !ui.themePreview && pending==null) runCatching {
                     picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -608,7 +693,7 @@ private fun Customize(hidden:State<Boolean>?) {
 }
 
 @Composable
-private fun IconOptions(look: Look) {
+private fun IconOptions(look: Look, hidden: State<Boolean>?) {
     val ui=LocalSession.current
     val accent=Preset.forWall(look.wall).accent
     Text(stringResource(R.string.styles),Modifier.padding(top=8.dp,bottom=4.dp),fontWeight=FontWeight.SemiBold,fontSize=17.sp)
@@ -618,10 +703,10 @@ private fun IconOptions(look: Look) {
     // The scroll viewport and its other controls stay out of this texture.
     val lowRam=remember { ui.activity.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice }
     Row(Modifier.fillMaxWidth().selectableGroup().graphicsLayer {
-        if(!lowRam && size.width*size.height<=320_000f && size.maxDimension<=2048f)
-            compositingStrategy=CompositingStrategy.Offscreen
+        compositingStrategy=if(hidden?.value!=true && !lowRam &&
+            size.width*size.height<=320_000f && size.maxDimension<=2048f)
+            CompositingStrategy.Offscreen else CompositingStrategy.Auto
     },horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-        val labels=listOf(R.string.default_style,R.string.dark,R.string.clear,R.string.tinted)
         Finish.entries.forEachIndexed { index,style ->
             val active=look.style==style
             val bg=animateColorAsState(Color.White.copy(if(active).22f else .04f),label="selection")
@@ -632,7 +717,7 @@ private fun IconOptions(look: Look) {
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 ArtworkIcon(preview,41.dp,look.copy(style=style))
                 Spacer(Modifier.height(5.dp))
-                Text(stringResource(labels[index]),textAlign=TextAlign.Center,
+                Text(stringResource(IconStyleLabels[index]),textAlign=TextAlign.Center,
                     autoSize=StyleAutoSize,maxLines=1,
                     color=if(active) accent else Color.White,
                     fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)

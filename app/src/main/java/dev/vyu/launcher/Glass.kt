@@ -188,7 +188,7 @@ val LocalViewport=staticCompositionLocalOf { IntSize.Zero }
 fun Glass(
     modifier:Modifier = Modifier, radius:Dp=Design.corner, dense:Boolean=false,
     transform:(()->Rect)?=null, radiusScale:(()->Float)?=null, interactive:Boolean=true, sheetAnchor:(()->Offset)?=null,
-    clipShape:Shape?=null, content:@Composable BoxScope.()->Unit
+    clipShape:Shape?=null, cacheOffscreen:(()->Boolean)?=null, content:@Composable BoxScope.()->Unit
 ) {
     val cacheSurface=sheetAnchor!=null
     val plane=LocalPlane.current
@@ -307,9 +307,11 @@ fun Glass(
     if(cacheSurface) {
         // Keep the lens and tint in a separate texture. Scrolling the controls
         // only translates their content and never relights the entire panel.
+        // Drop the offscreen buffer while a retained sheet is parked off-screen.
         Box(surface) {
             Spacer(Modifier.matchParentSize().graphicsLayer {
-                compositingStrategy=CompositingStrategy.Offscreen
+                compositingStrategy=if(cacheOffscreen?.invoke()!=false)
+                    CompositingStrategy.Offscreen else CompositingStrategy.Auto
             }.then(backing))
             content()
         }

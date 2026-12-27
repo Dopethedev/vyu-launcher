@@ -1,0 +1,28 @@
+<resources>
+    <string name="backup_section">Layout backup</string>
+    <string name="export_layout">Export layout</string>
+    <string name="import_layout">Import layout</string>
+    <string name="backup_hint">Saves pages, dock, folders and appearance to a file you choose. Imported wallpaper photos stay private on this device.</string>
+    <string name="backup_exported">Layout backup saved</string>
+    <string name="backup_export_failed">Could not save layout backup</string>
+    <string name="backup_open_failed">Could not open file picker</string>
+    <string name="backup_invalid">Not a valid Vyu layout backup</string>
+    <string name="backup_restored">Layout restored</string>
+    <string name="backup_busy">Wait for wallpaper cleanup to finish</string>
+    <string name="backup_restore_title">Restore layout backup?</string>
+    <string name="backup_restore_action">Restore</string>
+    <string name="backup_restore_theme">Theme: %1$s</string>
+    <string name="backup_restore_undo">You can still tap Undo right after restoring.</string>
+    <plurals name="backup_shortcuts">
+        <item quantity="one">%1$d shortcut</item>
+        <item quantity="other">%1$d shortcuts</item>
+    </plurals>
+    <plurals name="backup_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
+    <plurals name="backup_skipped">
+        <item quantity="one">%1$d app from this backup is not installed here and will be skipped.</item>
+        <item quantity="other">%1$d apps from this backup are not installed here and will be skipped.</item>
+    </plurals>
+</resources>

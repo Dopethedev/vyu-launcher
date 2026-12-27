@@ -29,7 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 
-private const val SHADER_MARKER = "vyu-shaders-v2"
+private const val SHADER_MARKER = "vyu-shaders-v3"
 
 // On a cold install/update Android clears codeCacheDir, so the first Customize
 // or Studio theme visit would otherwise compile several Skia/Mali GPU pipelines
@@ -41,7 +41,7 @@ internal suspend fun warmShadersIfCold(context: Context, lens: Lens?) {
         runCatching {
             val marker = File(context.codeCacheDir, SHADER_MARKER)
             if (marker.exists()) return@runCatching
-            warmHardwarePipelines(lens)
+            warmHardwarePipelines(context, lens)
             marker.parentFile?.mkdirs()
             marker.createNewFile()
             Unit
@@ -50,7 +50,7 @@ internal suspend fun warmShadersIfCold(context: Context, lens: Lens?) {
 }
 
 @RequiresApi(29)
-private fun warmHardwarePipelines(lens: Lens?) {
+private fun warmHardwarePipelines(context: Context, lens: Lens?) {
     val reader = ImageReader.newInstance(
         64, 64, PixelFormat.RGBA_8888, 2,
         HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE
@@ -59,6 +59,16 @@ private fun warmHardwarePipelines(lens: Lens?) {
     val argb = createBitmap(24, 24)
     var alpha: Bitmap? = null
     try {
+        val inter = runCatching { context.resources.getFont(R.font.inter) }.getOrNull() ?: Typeface.DEFAULT
+        val weights = arrayOf(
+            Typeface.create(inter, 400, false),
+            Typeface.create(inter, 500, false),
+            Typeface.create(inter, 600, false),
+            Typeface.create(inter, 700, false)
+        )
+        val metrics = context.resources.displayMetrics
+        val spScale = (metrics.density * context.resources.configuration.fontScale).coerceAtLeast(1f)
+
         argb.eraseColor(0xFF4A78C2.toInt())
         alpha = runCatching { argb.extractAlpha() }.getOrNull()
         renderer.setSurface(reader.surface)
@@ -90,7 +100,7 @@ private fun warmHardwarePipelines(lens: Lens?) {
         sheetNode.beginRecording().also { c ->
             try {
                 c.drawRenderNode(sheetBacking)
-                recordWarmupPass(c, argb, alpha)
+                recordWarmupPass(c, argb, alpha, weights, spScale)
             } finally {
                 sheetNode.endRecording()
             }
@@ -100,6 +110,51 @@ private fun warmHardwarePipelines(lens: Lens?) {
         val plateNode = buildPlateNode("warmup-plate", 4, 4, 24, 6f, argb, alpha)
         val discNode = buildPlateNode("warmup-disc", 32, 4, 24, 11.5f, argb, alpha)
 
+        // Elevated CircleShape pill shadow node (Slider thumb shadow).
+        val thumbNode = RenderNode("warmup-thumb").apply {
+            setPosition(4, 36, 24, 52)
+            elevation = 8f
+            clipToOutline = true
+            setOutline(Outline().apply {
+                setRoundRect(0, 0, 20, 16, 8f)
+                this.alpha = 1f
+            })
+        }
+        thumbNode.beginRecording().also { c ->
+            try {
+                c.drawColor(Color.WHITE)
+                val border = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = 3f
+                }
+                c.drawRoundRect(0f, 0f, 20f, 16f, 8f, 8f, border)
+            } finally {
+                thumbNode.endRecording()
+            }
+        }
+
+        // ModulateAlpha compositing node (Home grid fade, dim overlay, backdrop crossfade).
+        val fadeNode = RenderNode("warmup-fade").apply {
+            setPosition(32, 32, 60, 60)
+            setUseCompositingLayer(false, null)
+            setHasOverlappingRendering(false)
+            setAlpha(0.5f)
+        }
+        fadeNode.beginRecording().also { c ->
+            try {
+                val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
+                c.drawBitmap(argb, Rect(0, 0, argb.width, argb.height), Rect(0, 0, 28, 28), p)
+                p.color = 0xCCFFFFFF.toInt()
+                c.drawRoundRect(2f, 2f, 26f, 26f, 6f, 6f, p)
+                p.typeface = weights[1]
+                p.textSize = 12f * spScale
+                c.drawText("Aa", 2f, 22f, p)
+            } finally {
+                fadeNode.endRecording()
+            }
+        }
+
         val root = RenderNode("warmup").apply { setPosition(0, 0, 64, 64) }
         val canvas = root.beginRecording()
         try {
@@ -107,8 +162,10 @@ private fun warmHardwarePipelines(lens: Lens?) {
             canvas.drawRenderNode(sheetNode)
             canvas.drawRenderNode(plateNode)
             canvas.drawRenderNode(discNode)
+            canvas.drawRenderNode(thumbNode)
             canvas.disableZ()
-            recordWarmupPass(canvas, argb, alpha)
+            canvas.drawRenderNode(fadeNode)
+            recordWarmupPass(canvas, argb, alpha, weights, spScale)
             if (Build.VERSION.SDK_INT >= 33 && lens != null) {
                 lens.warmUp(canvas, 48f, 48f)
             }
@@ -190,7 +247,10 @@ private fun drawGlassBacking(canvas: RecordingCanvas, w: Float, h: Float, radius
 }
 
 @RequiresApi(29)
-private fun recordWarmupPass(canvas: RecordingCanvas, argb: Bitmap, alpha: Bitmap?) {
+private fun recordWarmupPass(
+    canvas: RecordingCanvas, argb: Bitmap, alpha: Bitmap?,
+    weights: Array<Typeface>, spScale: Float
+) {
     val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     val src = Rect(0, 0, argb.width, argb.height)
     val dst = Rect(0, 0, 20, 20)
@@ -300,9 +360,18 @@ private fun recordWarmupPass(canvas: RecordingCanvas, argb: Bitmap, alpha: Bitma
     canvas.drawRoundRect(0f, 54f, 64f, 62f, 4f, 4f, paint)
     paint.shader = null
 
-    paint.textSize = 14f
-    paint.typeface = Typeface.DEFAULT
-    canvas.drawText("Aa", 2f, 52f, paint)
-    paint.typeface = Typeface.DEFAULT_BOLD
-    canvas.drawText("Aa", 24f, 52f, paint)
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG).apply {
+        color = Color.WHITE
+    }
+    val sample = "AaBbCcDdEe0123456789%·✓"
+    val sizes = floatArrayOf(12f, 13f, 14f, 15f, 17f)
+    for (weight in weights) {
+        textPaint.typeface = weight
+        for (sp in sizes) {
+            textPaint.textSize = sp * spScale
+            canvas.drawText(sample, 2f, 52f, textPaint)
+        }
+        textPaint.textSize = 14f * spScale
+        canvas.drawText("0123456789%·✓", 2f, 36f, textPaint)
+    }
 }
