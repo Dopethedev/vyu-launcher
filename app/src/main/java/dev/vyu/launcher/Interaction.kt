@@ -21,6 +21,7 @@ data class Hit(val id:String?,val coordinates:LayoutCoordinates,val slot:Int,val
 class IconAnchor {
     var position:LayoutCoordinates?=null
     val bounds get()=position?.takeIf { it.isAttached }?.boundsInWindow() ?: Rect.Zero
+    val rootBounds get()=position?.takeIf { it.isAttached }?.boundsInRoot() ?: Rect.Zero
 }
 data class Drag(val id:String,val point:Offset,val over:Int = -1,val grouping:Boolean=false)
 
@@ -51,12 +52,15 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
     var undoVisible by mutableStateOf(false)
     var undoJob:Job? = null
     var columns by mutableIntStateOf(4)
-    var capacity=24
-    var pages=1
-    var rtl=false
+    var capacity by mutableIntStateOf(24)
+    var pages by mutableIntStateOf(1)
+    var normalPages by mutableIntStateOf(1)
+    var rtl by mutableStateOf(false)
+    var reservedImePx by mutableIntStateOf(0)
     var category by mutableStateOf<String?>(null)
     var libraryQuery by mutableStateOf(false)
     var query by mutableStateOf("")
+    var displayQuery by mutableStateOf("")
     private var search by mutableStateOf(Animatable(0f))
     var pulling by mutableStateOf(false)
     var pull by mutableFloatStateOf(0f)
@@ -103,11 +107,16 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
     }
     fun undo() {
         model.undo()
-        undoVisible=model.canUndo
         folder=null
+        if (model.canUndo && !editing) showUndo()
+        else {
+            undoJob?.cancel()
+            undoVisible=false
+        }
     }
     fun popup(id:String) {
         returnSearch=panel==Panel.Search
+        if (returnSearch) displayQuery=query
         menuId=id
         panel=Panel.Menu
     }
@@ -115,9 +124,9 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
         val b=AndroidRect(rect.left.toInt(),rect.top.toInt(),rect.right.toInt(),rect.bottom.toInt())
         model.apps.open(activity,app,b,model::refresh)
     }
-    fun open(tile:Tile,rect:Rect) {
+    fun open(tile:Tile,rect:Rect,rootRect:Rect=rect) {
         if (tile.folder) {
-            folderBounds=rect
+            folderBounds=rootRect
             folder=tile
         } else if (tile.id==CLOCK || editing) popup(tile.id)
         else model.catalog.byId[tile.id]?.let { launch(it,rect) }
@@ -127,6 +136,7 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
     // so returning to Home cannot reveal a previous search or refocus its keyboard.
     internal fun dismissSearchForPrivacy():Boolean {
         query=""
+        displayQuery=""
         val fromResult=returnSearch || libraryQuery
         if(panel!=Panel.Search && !fromResult && !pulling && search.value==0f) return false
         settling?.cancel()
@@ -143,27 +153,48 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
         val start=progress
         val speed=if(pulling) velocity else search.velocity
         settling?.cancel()
+        settling=null
         returnSearch=false
         if (open) {
             if (panel!=Panel.Search) query=""
+            displayQuery=query
             panel=Panel.Search
             editing=false
         } else {
             panel=Panel.None
-            if(!libraryQuery) query=""
+            if (!pulling && start==0f) {
+                if (!libraryQuery) {
+                    query=""
+                    displayQuery=""
+                }
+                return
+            }
+            if (!libraryQuery) displayQuery=query
         }
         settling=scope.launch {
-            if (pulling) {
-                search.snapTo(start)
-                pulling=false
+            try {
+                if (pulling) {
+                    search.snapTo(start)
+                    pulling=false
+                }
+                search.animateTo(if(open)1f else 0f,Design.search,speed.coerceIn(-8f,8f))
+            } finally {
+                if (!open && panel!=Panel.Search && !libraryQuery) {
+                    query=""
+                    displayQuery=""
+                }
             }
-            search.animateTo(if(open)1f else 0f,Design.search,speed.coerceIn(-8f,8f))
         }
     }
     fun beginPull() {
         if (pulling) return
         pull=progress
         settling?.cancel()
+        settling=null
+        if (panel!=Panel.Search && !libraryQuery) {
+            query=""
+            displayQuery=""
+        }
         pulling=true
     }
     fun back() {
@@ -177,18 +208,19 @@ class Session(val model:Model,val activity:Activity,val scope:CoroutineScope,val
                 draft=null
             }
             folder!=null -> folder=null
+            folderClosing || retainedPanel!=null -> Unit
             category != null -> category=null
-            libraryQuery -> { libraryQuery=false; query="" }
+            libraryQuery -> { libraryQuery=false; query=""; displayQuery="" }
             editing -> editing=false
             pager.currentPage>0 -> go(0)
         }
     }
     fun home() {
-        val resting=panel==Panel.None && !editing && folder==null && pager.currentPage<pages
-        val library=pager.currentPage>=pages
+        val resting=panel==Panel.None && !editing && folder==null && pager.currentPage<normalPages
+        val beyond=pager.currentPage>=normalPages
         category=null; themePreview=false; draft=null; drag=null; folder=null; editing=false; libraryQuery=false
         search(false)
-        if (resting || library) go(0)
+        if (resting || beyond) go(0)
     }
     fun leaveOverlays() {
         returnSearch=false
@@ -245,6 +277,12 @@ internal fun Modifier.guardOverlay(owner: Any, active: () -> Boolean) = pointerI
     }
 }
 
+private suspend fun AwaitPointerEventScope.drainAndConsume() {
+    while (currentEvent.changes.any { it.pressed }) {
+        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+    }
+}
+
 // Own the pointer above the pager. A page can leave composition while its shortcut is in flight.
 fun Modifier.homeGestures(ui:Session) = pointerInput(ui) {
     awaitEachGesture {
@@ -254,10 +292,9 @@ fun Modifier.homeGestures(ui:Session) = pointerInput(ui) {
         val nested=ui.folder!=null
         val hit=ui.hitAt(first.position,nested) ?: return@awaitEachGesture
         val id=hit.id
-        val immediate=ui.editing && id!=null
+        val immediate=ui.editing && id!=null && (!nested || (ui.folder?.children?.size ?: 0)<=9)
         val slop=viewConfiguration.touchSlop
         var moving=false
-        var blockedDrag=false
         var held=false
         ui.cancelledPress=null
         var compression:Job?=null
@@ -300,25 +337,43 @@ fun Modifier.homeGestures(ui:Session) = pointerInput(ui) {
                     true
                 }
                 if(cancelled==true) return@awaitEachGesture
+                if(ui.panel!=Panel.None || ui.retainedPanel!=null || ui.folderClosing || nested!=(ui.folder!=null)) {
+                    compression?.cancel()
+                    ui.pressHint=null
+                    ui.pressed=null
+                    drainAndConsume()
+                    return@awaitEachGesture
+                }
                 held=true
                 ui.activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 if (id==null) ui.editing=true
+                else if (!ui.editing && ui.home.look.dragOnlyEditing) {
+                    compression?.cancel()
+                    ui.pressHint=null
+                    ui.pressed=null
+                    ui.popup(id)
+                    drainAndConsume()
+                    return@awaitEachGesture
+                }
             }
             while(true) {
                 val event=awaitPointerEvent(PointerEventPass.Initial)
                 val p=event.changes.first()
-                if (event.changes.size>1 || p.id!=first.id) break
-                if(moving && ui.drag==null) break
-                if (id!=null && !moving && !blockedDrag && (p.position-first.position).getDistance()>slop) {
+                if (event.changes.size>1 || p.id!=first.id || (moving && ui.drag==null)) {
+                    if (held || moving) {
+                        if (moving) ui.drag=null
+                        event.changes.forEach { it.consume() }
+                        drainAndConsume()
+                    }
+                    break
+                }
+                if (id!=null && !moving && p.pressed && (p.position-first.position).getDistance()>slop) {
                     compression?.cancel()
                     ui.pressHint=null
                     ui.pressed=null
-                    blockedDrag=!immediate && ui.home.look.dragOnlyEditing
-                    if(!blockedDrag) {
-                        moving=true
-                        ui.editing=true
-                        ui.folder=null
-                    }
+                    moving=true
+                    ui.editing=true
+                    ui.folder=null
                 }
                 if (held || moving) p.consume()
                 if (!p.pressed) {
@@ -327,7 +382,7 @@ fun Modifier.homeGestures(ui:Session) = pointerInput(ui) {
                         ui.drag=ui.drag?.let { it.copy(over=destination,grouping=it.grouping && it.over==destination) }
                         ui.drop()
                     }
-                    else if (held && id!=null && !blockedDrag) ui.popup(id)
+                    else if (held && id!=null) ui.popup(id)
                     break
                 }
                 if (moving && id!=null) {

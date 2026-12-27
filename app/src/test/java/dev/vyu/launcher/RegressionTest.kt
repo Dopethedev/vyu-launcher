@@ -206,4 +206,51 @@ class RegressionTest {
             assertTrue(runCatching { restore(data) }.isFailure)
         }
     }
+
+    @Test fun layoutRejectsSyntheticNonClockTileWithoutChildren() {
+        val fakeFolder = initial.put(0, Tile("#empty"))
+        val fakeOrganized = initial.put(DOCK, Tile("#organized/Chat"))
+        for (bad in listOf(fakeFolder, fakeOrganized)) {
+            assertThrows(IllegalArgumentException::class.java) { restore(bytes(bad)) }
+        }
+        val withClock = initial.put(0, Tile(CLOCK))
+        assertEquals(withClock, restore(bytes(withClock)))
+    }
+
+    @Test fun moveNeverGroupsSyntheticNonFolderTiles() {
+        val synthetic = initial.put(0, Tile("#ghost"))
+        val movedSource = synthetic.move("#ghost", 1, group = true, name = "Bad")
+        assertFalse(movedSource.slots.filterNotNull().any { it.folder })
+        assertEquals(1, movedSource.find("#ghost"))
+        val movedTarget = synthetic.move(ids[1], 0, group = true, name = "Bad")
+        assertFalse(movedTarget.slots.filterNotNull().any { it.folder })
+        assertEquals(0, movedTarget.find(ids[1]))
+        assertEquals(1, movedTarget.find("#ghost"))
+    }
+
+    @Test fun nonStudioStyleEncodesVersion5EvenWithStaleIconSet() {
+        for (style in listOf(Finish.Default, Finish.Dark, Finish.Clear)) {
+            val stale = initial.copy(look = Look(style = style, iconSet = Preset.Himal.wall))
+            val encoded = bytes(stale)
+            assertEquals(5, DataInputStream(encoded.inputStream()).readInt())
+            assertEquals(stale.copy(look = stale.look.copy(iconSet = "")), restore(encoded))
+        }
+        val invalidSet = initial.copy(look = Look(style = Finish.Tinted, iconSet = "tide"))
+        val invalidBytes = bytes(invalidSet)
+        assertEquals(5, DataInputStream(invalidBytes.inputStream()).readInt())
+        assertEquals(invalidSet.copy(look = invalidSet.look.copy(iconSet = "")), restore(invalidBytes))
+        val studio = initial.copy(look = Preset.Himal.applyTo(Look()))
+        val studioBytes = bytes(studio)
+        assertEquals(6, DataInputStream(studioBytes.inputStream()).readInt())
+        assertEquals(studio, restore(studioBytes))
+    }
+
+    @Test fun estimatedPageCapacityHandlesPhoneTabletAndInvalidMetrics() {
+        assertEquals(24, estimatePageCapacity(0, 0, 0f, 1f))
+        assertEquals(24, estimatePageCapacity(1080, 2400, Float.NaN, 1f))
+        assertEquals(24, estimatePageCapacity(1080, 2400, 2.625f, 1f))
+        assertEquals(16, estimatePageCapacity(720, 1280, 2f, 1f))
+        assertEquals(36, estimatePageCapacity(1600, 2560, 2f, 1f))
+        assertEquals(3, estimatePageCapacity(320, 480, 1.5f, 1f))
+    }
 }

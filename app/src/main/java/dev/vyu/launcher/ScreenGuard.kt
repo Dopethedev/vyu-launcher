@@ -15,6 +15,7 @@ internal class ScreenGuard(private val window: Window) {
         if (users++ == 0) window.addFlags(FLAG_SECURE)
     }
     fun release() {
+        if (users <= 0) return
         if (--users != 0) return
         val ticket=++generation
         val view=window.decorView

@@ -54,9 +54,17 @@ internal class Organizer(
     private val title: (Group) -> String
 ) {
     private val grid = home.slots.drop(DOCK).filterNotNull()
+    private fun isAutoTitle(name: String, base: String): Boolean {
+        if (name == base) return true
+        if (!name.startsWith("$base ")) return false
+        val suffix = name.substring(base.length + 1)
+        val number = suffix.toIntOrNull() ?: return false
+        return number >= 2 && suffix == number.toString()
+    }
     private val automatic = grid.filter { tile ->
-        tile.folder && tile.id == "#organized/" + tile.title &&
-            tile.children.all { id -> groups[id]?.let(title) == tile.title }
+        if (!tile.folder || tile.id != "#organized/" + tile.title) return@filter false
+        val group = groups[tile.children.first()] ?: return@filter false
+        tile.children.all { groups[it] == group } && isAutoTitle(tile.title, title(group))
     }.mapTo(HashSet(), Tile::id)
     private val fixed = grid.filter { it.id !in groups && it.id !in automatic }
     val choices = grid.flatMap { tile ->
@@ -91,7 +99,7 @@ internal class Organizer(
             }
             folders.add(Tile("#organized/$name", name, ids))
         }
-        val slots = home.slots.take(DOCK) + selected.map { Tile(it) } + singles + fixed + folders
+        val slots = home.slots.take(DOCK) + selected.map { Tile(it) } + fixed + folders + singles
         return home.copy(slots = slots)
     }
 }

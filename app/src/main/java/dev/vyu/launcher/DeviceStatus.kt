@@ -9,6 +9,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -123,11 +124,20 @@ private suspend fun observeDevice(context: Context, state: MutableState<DeviceSt
             // This single protected action can only be sent by Android.
             // Android 8 replays the initial value with uid -1, so applying
             // the AndroidX sender permission discards that first sample.
-            context.registerReceiver(power, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+            if (Build.VERSION.SDK_INT >= 33) {
+                context.registerReceiver(power, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                context.registerReceiver(power, filter)
+            }
         }.isSuccess
         val manager = runCatching {
             val service = requireNotNull(context.getSystemService(ConnectivityManager::class.java))
-            val request = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()
+            val request = NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
             service.registerNetworkCallback(request, wifi, Handler(Looper.getMainLooper()))
             service
         }.getOrNull()

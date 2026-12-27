@@ -24,18 +24,7 @@ class MainActivity: ComponentActivity() {
         super.onCreate(savedInstanceState)
         if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(false)
         fromHome=intent.isHomeEntry()
-        if(fromHome && Build.VERSION.SDK_INT >= 29 && isDefaultHome()) {
-            // Android separates standard preview tasks from its special Home stack.
-            // Retire only an older preview of this component after a role handoff.
-            val manager=getSystemService(android.app.ActivityManager::class.java)
-            manager.appTasks.forEach { task ->
-                runCatching {
-                    val info=task.taskInfo ?: return@runCatching
-                    if(info.taskId!=taskId && info.baseIntent.component==componentName &&
-                        !info.baseIntent.hasCategory(Intent.CATEGORY_HOME)) task.finishAndRemoveTask()
-                }
-            }
-        }
+        retireOtherTasks()
         enableEdgeToEdge(androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         if (Build.VERSION.SDK_INT >= 29) window.isNavigationBarContrastEnforced=false
         setContent {
@@ -92,9 +81,41 @@ class MainActivity: ComponentActivity() {
         })
         if (model.layout!=null) model.resumed()
     }
+    private fun retireOtherTasks() {
+        val home = isDefaultHome()
+        val retireHome = when {
+            fromHome && home -> false
+            !fromHome && !home -> true
+            else -> return
+        }
+        // Android separates standard preview tasks from its special Home stack.
+        // Retire only an older preview after a role handoff, or a stale Home task
+        // when returning to preview after another launcher takes the Home role.
+        val manager = getSystemService(android.app.ActivityManager::class.java) ?: return
+        manager.appTasks.forEach { task ->
+            runCatching {
+                val info = task.taskInfo ?: return@runCatching
+                @Suppress("DEPRECATION")
+                val id = if (Build.VERSION.SDK_INT >= 29) info.taskId else info.id
+                if (id != taskId && info.baseIntent.component == componentName &&
+                    info.baseIntent.hasCategory(Intent.CATEGORY_HOME) == retireHome) {
+                    task.finishAndRemoveTask()
+                }
+            }
+        }
+    }
+
     override fun onNewIntent(intent:Intent) {
         super.onNewIntent(intent)
-        fromHome=intent.isHomeEntry()
-        if (fromHome) homeSequence++
+        if (intent.isHomeEntry()) {
+            setIntent(intent)
+            fromHome=true
+            homeSequence++
+            retireOtherTasks()
+        } else if (!isDefaultHome()) {
+            setIntent(intent)
+            fromHome=false
+            retireOtherTasks()
+        }
     }
 }

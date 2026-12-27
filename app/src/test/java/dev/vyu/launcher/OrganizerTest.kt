@@ -62,4 +62,68 @@ class OrganizerTest {
         assertEquals(Group.Games,classify("Space Quest",ApplicationInfo.CATEGORY_GAME))
         assertEquals(Group.More,classify("Uncategorized",-1))
     }
+
+    @Test fun secondPassRegroupsNumberedAutomaticFolderInsteadOfSpawningAnother() {
+        val handmade = Tile("#old", "Chat", listOf("f", "g"))
+        val groups = mapOf(
+            "a" to Group.Chat, "b" to Group.Chat, "c" to Group.Chat,
+            "f" to Group.Chat, "g" to Group.Chat,
+            "m1" to Group.Media, "m2" to Group.Media
+        )
+        val home = Layout(dock + listOf(handmade, Tile("a"), Tile("b"), Tile("m1"), Tile("m2")))
+        val first = plan(home, groups).arrange(emptyList())
+        val chat2 = requireNotNull(first[first.find("a")])
+        assertEquals("#organized/Chat 2", chat2.id)
+        assertEquals("Chat 2", chat2.title)
+        assertEquals(listOf("a", "b"), chat2.children)
+
+        val withNew = first.add("c")
+        val second = plan(withNew, groups)
+        assertTrue(second.choices.containsAll(listOf("a", "b", "c")))
+        assertFalse("f" in second.choices)
+        assertTrue(second.initial.isEmpty())
+        val arranged = second.arrange(second.initial)
+        assertEquals(handmade, arranged[arranged.find("f")])
+        val merged = requireNotNull(arranged[arranged.find("a")])
+        assertEquals("#organized/Chat 2", merged.id)
+        assertEquals("Chat 2", merged.title)
+        assertEquals(listOf("a", "b", "c"), merged.children)
+        assertFalse(arranged.slots.filterNotNull().any { it.title == "Chat 3" })
+        assertEquals(ids(withNew), ids(arranged))
+
+        val mixed = first.move("m1", first.find("a"), group = true)
+        val mixedPlan = plan(mixed, groups)
+        assertFalse("a" in mixedPlan.choices)
+        assertFalse("m1" in mixedPlan.choices)
+        val renamed = first.rename(chat2.id, "Talk")
+        assertFalse("a" in plan(renamed, groups).choices)
+    }
+
+    @Test fun secondPassDoesNotPromoteSingletonsIntoFavoritesAndGroupsNewPeer() {
+        val groups = mapOf(
+            "fav" to Group.Work,
+            "m1" to Group.Media, "m2" to Group.Media,
+            "solo1" to Group.Tools, "solo2" to Group.Tools
+        )
+        val home = Layout(dock + listOf(Tile("fav"), Tile("m1"), Tile("m2"), Tile("solo1")))
+        val first = plan(home, groups).arrange(listOf("fav"))
+        assertEquals(Tile("fav"), first[DOCK])
+        assertEquals(Tile("#organized/Media", "Media", listOf("m1", "m2")), first[DOCK + 1])
+        assertEquals(Tile("solo1"), first[DOCK + 2])
+
+        val again = plan(first, groups)
+        assertEquals(listOf("fav"), again.initial)
+        assertEquals(first, again.arrange(again.initial))
+
+        val withPeer = first.add("solo2")
+        val second = plan(withPeer, groups)
+        assertEquals(listOf("fav"), second.initial)
+        val arranged = second.arrange(second.initial)
+        assertEquals(Tile("fav"), arranged[DOCK])
+        val tools = requireNotNull(arranged[arranged.find("solo1")])
+        assertTrue(tools.folder)
+        assertEquals("Tools", tools.title)
+        assertEquals(listOf("solo1", "solo2"), tools.children)
+        assertEquals(ids(withPeer), ids(arranged))
+    }
 }

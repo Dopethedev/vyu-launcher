@@ -59,7 +59,7 @@ for line in sys.stdin:
     attr=re.search(r"""A: (domain|path)="([^"]+)""",line)
     if entry: events.append(entry.group(1))
     if attr: events.append(attr.groups())
-skip=["exclude",("domain","root"),("path","."),"exclude",("domain","file"),("path",".")]
+skip=[x for d in ("root","file","database","sharedpref","external") for x in ("exclude",("domain",d),("path","."))]
 expected=["data-extraction-rules","cloud-backup"]+skip+["device-transfer"]+skip
 if events!=expected: raise SystemExit("Unexpected app data extraction rules")
 print("Cloud and device-transfer exclusions verified")

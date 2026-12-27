@@ -80,4 +80,37 @@ class HomeUpdatesTest {
         assertFalse(updates.awaitingSeed(blank))
         assertFalse(updates.awaitingSeed(updates.empty(recovering = true)))
     }
+
+    @Test fun reinstallBeforeReconcilePreservesShortcutAndSnapshot() {
+        val saved = original.put(DOCK + 1, Tile("0:demo/A")).put(DOCK + 3, Tile("0:gone/B"))
+        val before = saved.move("0:demo/A", DOCK + 4)
+        val earlier = saved.copy(look = Look(wall = "volt"))
+        history.record(earlier)
+        updates.remove("demo")
+        updates.remove("gone")
+        assertFalse(updates.canPlace("demo"))
+        updates.installed("demo")
+        assertTrue(updates.canPlace("demo"))
+        assertFalse(updates.canPlace("gone"))
+        val (home, snapshot) = updates.reconcile(saved, before, history, 4)
+        assertEquals(DOCK + 1, home.find("0:demo/A"))
+        assertEquals(-1, home.find("0:gone/B"))
+        assertEquals(DOCK + 4, requireNotNull(snapshot).find("0:demo/A"))
+        assertEquals(-1, snapshot.find("0:gone/B"))
+        assertEquals(earlier.withoutPackage("gone", 4), history.undo())
+    }
+
+    @Test fun reinstallDuringAwaitingSeedKeepsFreshlySeededApp() {
+        val blank = updates.empty(recovering = false)
+        assertTrue(updates.awaitingSeed(blank))
+        updates.remove("demo")
+        assertFalse(updates.canPlace("demo"))
+        updates.installed("demo")
+        assertTrue(updates.canPlace("demo"))
+        val seeded = Layout(dock + listOf(Tile("0:demo/Main"), Tile("0:keep/Main")))
+        val (home, _) = updates.reconcile(seeded, null, history, 4)
+        assertSame(seeded, home)
+        assertEquals(DOCK, home.find("0:demo/Main"))
+        assertFalse(updates.awaitingSeed(blank))
+    }
 }

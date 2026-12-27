@@ -91,9 +91,10 @@ fun Library() {
                                             val i=row*2+column
                                             val app=list[i]
                                             if(i==3 && list.size>4) {
-                                                Box(Modifier.weight(1f).fillMaxHeight().clickable {
-                                                    ui.category=entry.key
-                                                }.semantics { contentDescription=entry.key },contentAlignment=Alignment.Center) {
+                                                Box(Modifier.weight(1f).fillMaxHeight()
+                                                    .settlingTap(ui.pager,"#cat:${entry.key}") { ui.category=entry.key }
+                                                    .clickable { ui.category=entry.key }
+                                                    .semantics { contentDescription=entry.key },contentAlignment=Alignment.Center) {
                                                     Face(Tile("#preview",entry.key,list.drop(3).take(9).map { it.id }),56.dp)
                                                 }
                                             } else key(app.id) {
@@ -118,7 +119,8 @@ fun Library() {
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),
+                verticalAlignment=Alignment.CenterVertically) {
                 Glass(Modifier.weight(1f).heightIn(min=54.dp).clickable { ui.query=""; ui.libraryQuery=true },28.dp) {
                     Row(Modifier.align(Alignment.Center).padding(12.dp),verticalAlignment=Alignment.CenterVertically,
                         horizontalArrangement=Arrangement.spacedBy(8.dp)) {
@@ -149,9 +151,12 @@ fun Library() {
         LaunchedEffect(category) {
             if(inputMode.inputMode==InputMode.Keyboard) done.requestFocus()
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(.38f)).clickable(interactionSource=null,indication=null) {
-            ui.category=null
-        },contentAlignment=Alignment.Center) {
+        LaunchedEffect(category,list.isEmpty()) {
+            if(list.isEmpty()) ui.category=null
+        }
+        Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
+            Box(Modifier.matchParentSize().background(Color.Black.copy(.38f))
+                .clickable(interactionSource=null,indication=null) { ui.category=null })
             Glass(Modifier.padding(24.dp).fillMaxWidth().fillMaxHeight(.74f),dense=true) {
                 Column(Modifier.padding(14.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
@@ -174,17 +179,20 @@ fun Library() {
 // reopen and release it if the IME stays closed (Back or hardware keyboard).
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-private fun keyboardSpace(active:Boolean):Dp {
+private fun keyboardSpace(active:Boolean,shareReserved:Boolean=false):Dp {
+    val ui=LocalSession.current
     val density=LocalDensity.current
     val target=WindowInsets.imeAnimationTarget
-    val navigation=WindowInsets.navigationBars
-    var reserved by remember { mutableIntStateOf(0) }
-    LaunchedEffect(active,density,target,navigation) {
+    val base=WindowInsets.systemBars.union(WindowInsets.displayCutout)
+    var local by remember { mutableIntStateOf(0) }
+    val reserved=if(shareReserved) ui.reservedImePx else local
+    LaunchedEffect(active,shareReserved,density,target,base) {
         if(active) snapshotFlow {
-            (target.getBottom(density)-navigation.getBottom(density)).coerceAtLeast(0)
+            (target.getBottom(density)-base.getBottom(density)).coerceAtLeast(0)
         }.collectLatest { inset ->
-            if(inset==0 && reserved>0) delay(420)
-            reserved=inset
+            val current=if(shareReserved) ui.reservedImePx else local
+            if(inset==0 && current>0) delay(420)
+            if(shareReserved) ui.reservedImePx=inset else local=inset
         }
     }
     return with(density) { reserved.toDp() }
@@ -194,22 +202,34 @@ private fun keyboardSpace(active:Boolean):Dp {
 fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
     val ui=LocalSession.current
     val open=ui.panel==Panel.Search
-    val reserved=keyboardSpace(open)
+    val reserved=keyboardSpace(open,shareReserved=true)
+    val showResults by remember(ui) { derivedStateOf {
+        ui.panel==Panel.Search || ui.progress>(if(ui.pulling) .12f else .15f)
+    } }
+    val guarded by remember(ui) { derivedStateOf {
+        ui.panel==Panel.Search || (!ui.pulling && ui.progress>=.15f)
+    } }
+    val exitShield by remember(ui) { derivedStateOf {
+        ui.panel!=Panel.Search && !ui.pulling && ui.progress>=.15f
+    } }
     var populated by remember { mutableStateOf(false) }
     // Keep the prepared input field, but release the hidden results, their
     // icon references and the large result layer when Home loses focus.
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { populated=false }
-    LaunchedEffect(open) {
-        if(open && !populated) {
+    LaunchedEffect(showResults) {
+        if(!showResults) {
+            populated=false
+        } else if(!populated) {
             withFrameNanos { }
-            if(ui.panel==Panel.Search) populated=true
+            if(showResults) populated=true
         }
     }
     val access=if(!open) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
-    Box(Modifier.fillMaxSize().then(access).guardOverlay(Panel.Search) { ui.panel==Panel.Search }.focusProperties {
+    val guard=if(guarded) Modifier.guardOverlay(Panel.Search) { ui.panel==Panel.Search } else Modifier
+    Box(Modifier.fillMaxSize().then(access).then(guard).focusProperties {
         onEnter={ if(!open) cancelFocusChange() }
     }.focusGroup()) {
-        Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { ui.search(false) })
+        if(open) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { ui.search(false) })
         val anchor=remember(systemInset) { GlassPlane(systemInset) }
         Column(Modifier.align(Alignment.TopCenter).fillMaxSize()
             .padding(bottom=reserved)
@@ -238,7 +258,7 @@ fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
                 }
             }
         }
-        if(!open) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { })
+        if(exitShield) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) { })
     }
 }
 
@@ -251,35 +271,43 @@ private fun SearchField(active:Boolean,library:Boolean=false) {
     val focusManager=LocalFocusManager.current
     val clear=stringResource(R.string.clear)
     val hint=stringResource(R.string.search)
+    var focused by remember { mutableStateOf(false) }
+    val text=if(library || active) ui.query else ui.displayQuery
     Row(Modifier.fillMaxWidth().padding(vertical=10.dp),verticalAlignment=Alignment.CenterVertically) {
-        Glass(Modifier.weight(1f),28.dp,true) {
+        Glass(Modifier.weight(1f),28.dp,true,interactive=active) {
             Row(Modifier.fillMaxWidth().heightIn(min=54.dp).padding(start=16.dp),
                 verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)) {
                 Magnifier(19.dp)
                 PrivateTextInput {
-                    BasicTextField(ui.query,{ if(acceptingInput()) ui.query=it },Modifier.weight(1f).focusRequester(focus).semantics {
-                        contentDescription=hint
-                    },enabled=active,textStyle=LocalTextStyle.current.copy(fontSize=17.sp,color=Color.White),singleLine=true,
+                    BasicTextField(text,{ if(acceptingInput()) ui.query=it },Modifier.weight(1f).focusRequester(focus)
+                        .onFocusChanged { focused=it.isFocused }.semantics {
+                            contentDescription=hint
+                        },enabled=active,textStyle=LocalTextStyle.current.copy(fontSize=17.sp,color=Color.White),singleLine=true,
                         keyboardOptions=KeyboardOptions(autoCorrectEnabled=false),
-                        cursorBrush=SolidColor(if(ui.query.isEmpty()) Color.Unspecified else Color.White),decorationBox={ field ->
+                        cursorBrush=SolidColor(if(text.isEmpty()) Color.Unspecified else Color.White),decorationBox={ field ->
                             Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.CenterStart) {
-                                if(ui.query.isEmpty()) {
+                                if(text.isEmpty()) {
                                     Text(hint,Modifier.padding(start=4.dp),color=Color.White.copy(.72f))
-                                    if(active) Box(Modifier.width(2.dp).height(21.dp).background(LocalPalette.current.accent,CircleShape))
+                                    if(active && focused) Box(Modifier.width(2.dp).height(21.dp).background(LocalPalette.current.accent,CircleShape))
                                 }
                                 field()
                             }
                         })
                 }
-                if(ui.query.isNotEmpty()) Box(Modifier.size(48.dp).clickable { ui.query="" }.semantics {
-                    contentDescription=clear
-                },contentAlignment=Alignment.Center) { Text("×",fontSize=25.sp) }
+                if(text.isNotEmpty()) Box(Modifier.size(48.dp)
+                    .then(if(active) Modifier.clickable(role=Role.Button) { ui.query="" } else Modifier)
+                    .clearAndSetSemantics {
+                        contentDescription=clear
+                        role=Role.Button
+                    },contentAlignment=Alignment.Center) { Text("×",fontSize=25.sp) }
             }
         }
-        Text(stringResource(R.string.cancel),Modifier.clickable(interactionSource=null,indication=null) {
-            focusManager.clearFocus()
-            ui.back()
-        }.padding(top=14.dp,bottom=14.dp,start=12.dp),fontSize=15.sp,fontWeight=FontWeight.Medium)
+        Text(stringResource(R.string.cancel),Modifier
+            .then(if(active) Modifier.clickable(interactionSource=null,indication=null) {
+                focusManager.clearFocus()
+                ui.back()
+            } else Modifier)
+            .padding(top=14.dp,bottom=14.dp,start=12.dp),fontSize=15.sp,fontWeight=FontWeight.Medium)
     }
     LaunchedEffect(active) {
         if(active && acceptingInput()) focus.requestFocus()
@@ -289,15 +317,19 @@ private fun SearchField(active:Boolean,library:Boolean=false) {
 @Composable
 private fun Results(hideEmpty:Boolean=false) {
     val ui=LocalSession.current
-    if(hideEmpty && ui.query.isBlank()) {
+    val activeQuery=if(ui.panel==Panel.Search || ui.libraryQuery) ui.query else ui.displayQuery
+    if(hideEmpty && activeQuery.isBlank()) {
         Text(stringResource(R.string.type_to_find),Modifier.fillMaxWidth().padding(top=44.dp),
             color=Color.White.copy(.86f),fontSize=16.sp,textAlign=TextAlign.Center)
         return
     }
     val index=ui.model.catalog.search
-    val list=remember(ui.query,index) { index.ranked(ui.query) }
+    val list=remember(activeQuery,index) { index.ranked(activeQuery) }
     val state=rememberLazyListState()
-    LaunchedEffect(ui.query,ui.panel==Panel.Search) { if(state.firstVisibleItemIndex>0 || state.firstVisibleItemScrollOffset!=0) state.scrollToItem(0) }
+    LaunchedEffect(activeQuery,ui.panel==Panel.Search) {
+        if((ui.panel==Panel.Search || ui.libraryQuery) &&
+            (state.firstVisibleItemIndex>0 || state.firstVisibleItemScrollOffset!=0)) state.scrollToItem(0)
+    }
     if (list.isEmpty()) {
         Column(Modifier.fillMaxWidth().padding(top=60.dp),horizontalAlignment=Alignment.CenterHorizontally) {
             Text(stringResource(R.string.no_results),fontSize=22.sp,fontWeight=FontWeight.SemiBold)
@@ -322,9 +354,12 @@ private fun ResultRow(app:App) {
         .padding(start=13.dp,end=5.dp,top=5.dp,bottom=5.dp),verticalAlignment=Alignment.CenterVertically) {
         Box(Modifier.onPlaced { anchor.position=it }) { ArtworkIcon(app,46.dp) }
         Text(app.label,Modifier.weight(1f).padding(horizontal=14.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
-        Box(Modifier.size(48.dp).clip(CircleShape).clickable {
+        Box(Modifier.size(48.dp).clip(CircleShape).clickable(role=Role.Button) {
             if(canAdd) ui.addShortcut(app) else ui.popup(app.id)
-        }.semantics { contentDescription=action },contentAlignment=Alignment.Center) {
+        }.clearAndSetSemantics {
+            contentDescription=action
+            role=Role.Button
+        },contentAlignment=Alignment.Center) {
             Text(if(canAdd)"+" else "•••",fontSize=if(canAdd)25.sp else 14.sp,color=LocalPalette.current.accent)
         }
     }

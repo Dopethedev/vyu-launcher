@@ -3,13 +3,12 @@
     <string name="apply_arrangement">Apply</string>
     <string name="restore_arrangement">Restore previous layout</string>
     <string name="organize_title">Organize Home</string>
-    <string name="organize_count">%1$d apps · %2$d folders</string>
+    <string name="organize_pair">%1$s · %2$s</string>
     <string name="organize_foot">Your dock stays in place. You can restore your previous layout here.</string>
     <string name="organize_favorites">Choose favorites</string>
     <string name="organize_edit">Edit favorites</string>
     <string name="organize_picks">Favorites</string>
     <string name="organize_guide">Tap apps in the order you want them on Home. Tap again to remove a favorite.</string>
-    <string name="organize_in_folder">%1$s · %2$d apps</string>
     <string name="group_chat">Chat</string>
     <string name="group_social">Social</string>
     <string name="group_games">Games</string>
@@ -21,4 +20,12 @@
     <string name="group_shop">Shop</string>
     <string name="group_tools">Tools</string>
     <string name="group_more">More</string>
+    <plurals name="organize_apps">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
+    <plurals name="organize_folders">
+        <item quantity="one">%1$d folder</item>
+        <item quantity="other">%1$d folders</item>
+    </plurals>
 </resources>

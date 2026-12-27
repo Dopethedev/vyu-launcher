@@ -46,11 +46,27 @@ internal fun SettingsPanel() {
         held = activity.isDefaultHome()
         onPauseOrDispose { }
     }
-    fun choose(request: Intent, fallback: String? = null) {
-        runCatching { chooser.launch(request) }
-            .recoverCatching { if (fallback != null) chooser.launch(Intent(fallback)) else throw it }
-            .recoverCatching { chooser.launch(Intent(Settings.ACTION_SETTINGS)) }
+    fun launchSettings(intent: Intent) {
+        activity.startActivity(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    fun openSettings(request: Intent, fallback: String? = null) {
+        runCatching { launchSettings(request) }
+            .recoverCatching { if (fallback != null) launchSettings(Intent(fallback)) else throw it }
+            .recoverCatching {
+                if (request.action != Settings.ACTION_SETTINGS) launchSettings(Intent(Settings.ACTION_SETTINGS))
+                else throw it
+            }
             .onFailure { ui.model.message(R.string.settings_error) }
+    }
+    fun requestRole(request: Intent) {
+        if (request.action == Settings.ACTION_HOME_SETTINGS) {
+            openSettings(request)
+        } else {
+            runCatching { chooser.launch(request) }
+                .recoverCatching { launchSettings(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                .recoverCatching { launchSettings(Intent(Settings.ACTION_SETTINGS)) }
+                .onFailure { ui.model.message(R.string.settings_error) }
+        }
     }
     fun save(change: (Look) -> Look) {
         val current = ui.home
@@ -62,7 +78,7 @@ internal fun SettingsPanel() {
             if (controls) {
                 val back = stringResource(R.string.privacy_back)
                 Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription=back }
-                    .clickable(role=Role.Button) { controls=false },contentAlignment=Alignment.Center) {
+                    .clickable(role=Role.Button) { if (ui.panel==Panel.Settings) controls=false },contentAlignment=Alignment.Center) {
                     Canvas(Modifier.size(36.dp)) {
                         drawCircle(Color.White.copy(.12f))
                         val w=size.width
@@ -77,7 +93,7 @@ internal fun SettingsPanel() {
                 maxLines=2,overflow=TextOverflow.Ellipsis)
             val done=stringResource(R.string.done)
             Box(Modifier.size(48.dp).clip(CircleShape).semantics { contentDescription=done }
-                .clickable(role=Role.Button) { ui.back() },contentAlignment=Alignment.Center) {
+                .clickable(role=Role.Button) { if (ui.panel==Panel.Settings) ui.back() },contentAlignment=Alignment.Center) {
                 Canvas(Modifier.size(37.dp)) {
                     val w = size.width
                     drawCircle(accent)
@@ -91,8 +107,10 @@ internal fun SettingsPanel() {
                 PrivacyControls(ui,look)
             }
         } else Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(bottom=18.dp)) {
-            Connections(onWifi={ choose(Intent(Settings.ACTION_WIFI_SETTINGS)) },
-                onBattery={ choose(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Settings.ACTION_BATTERY_SAVER_SETTINGS) })
+            Connections(
+                onWifi={ if (ui.panel==Panel.Settings) openSettings(Intent(Settings.ACTION_WIFI_SETTINGS)) },
+                onBattery={ if (ui.panel==Panel.Settings) openSettings(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Settings.ACTION_BATTERY_SAVER_SETTINGS) }
+            )
             Section(R.string.home_options) {
                 Setting(R.string.customize, icon = { WallpaperSwatch() }) {
                     ui.leaveOverlays()
@@ -125,14 +143,14 @@ internal fun SettingsPanel() {
             if (!look.showStatus) Footnote(R.string.status_hint)
             Section(R.string.device_controls) {
                 if (!held) {
-                    Setting(R.string.home) { choose(activity.homeRequest(),Settings.ACTION_HOME_SETTINGS) }
+                    Setting(R.string.home) { requestRole(activity.homeRequest()) }
                     DividerLine()
                 }
                 if (held || android.os.Build.VERSION.SDK_INT >= 29) {
-                    Setting(R.string.change) { choose(Intent(Settings.ACTION_HOME_SETTINGS)) }
+                    Setting(R.string.change) { openSettings(Intent(Settings.ACTION_HOME_SETTINGS)) }
                     DividerLine()
                 }
-                Setting(R.string.open_android) { choose(Intent(Settings.ACTION_SETTINGS)) }
+                Setting(R.string.open_android) { openSettings(Intent(Settings.ACTION_SETTINGS)) }
             }
             if (ui.model.recovering) Footnote(R.string.read_failed)
             if (held) Footnote(R.string.is_home)
@@ -182,9 +200,11 @@ private fun DeviceCard(modifier: Modifier, title: Int, description: String, tint
             icon()
             Canvas(Modifier.size(14.dp)) {
                 val w=size.width
-                val tip=Offset(.79f*w,.21f*w)
-                for(point in listOf(Offset(.21f*w,.79f*w), Offset(.27f*w,.21f*w), Offset(.79f*w,.73f*w)))
-                    drawLine(softText,point,tip,w*.113f,StrokeCap.Round)
+                scale(scaleX=if (layoutDirection==LayoutDirection.Rtl) -1f else 1f, scaleY=1f) {
+                    val tip=Offset(.79f*w,.21f*w)
+                    for(point in listOf(Offset(.21f*w,.79f*w), Offset(.27f*w,.21f*w), Offset(.79f*w,.73f*w)))
+                        drawLine(softText,point,tip,w*.113f,StrokeCap.Round)
+                }
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -322,7 +342,7 @@ private fun PrivacyControls(ui: Session, look: Look) {
     var names by remember { mutableStateOf<Set<String>?>(null) }
     var checked by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val failure=model.migrationFailed || model.recovering
+    val failure=model.migrationFailed
     LaunchedEffect(model.copyRevision) {
         names=model.copies()
         checked=true
@@ -348,9 +368,11 @@ private fun PrivacyControls(ui: Session, look: Look) {
         }
         Text(stringResource(if (model.recovering) R.string.no_cleanup else R.string.photo_details),
             Modifier.padding(top=12.dp),fontSize=13.sp,lineHeight=18.sp,color=softText)
-        if (names!=null && !model.recovering && (count>0 || active)) {
+        if (checked && !model.recovering && (names==null || count>0 || active)) {
             Box(Modifier.fillMaxWidth().padding(top=13.dp).clip(RoundedCornerShape(15.dp))
-                .background(Color.Black.copy(.17f)).clickable(enabled=!model.removingPhotos,role=Role.Button) { confirm=true }
+                .background(Color.Black.copy(.17f)).clickable(enabled=!model.removingPhotos,role=Role.Button) {
+                    if (ui.panel==Panel.Settings) confirm=true
+                }
                 .heightIn(min=48.dp).padding(horizontal=9.dp,vertical=6.dp),contentAlignment=Alignment.Center) {
                 Text(stringResource(R.string.clear_private),fontWeight=FontWeight.Medium,fontSize=14.sp,
                     color=Color(0xffffc7c9))
@@ -376,7 +398,7 @@ private fun PrivacyControls(ui: Session, look: Look) {
         text={ Text(stringResource(R.string.clear_description),fontSize=15.sp) },
         confirmButton={ TextButton(onClick={
             confirm=false
-            names?.let(model::erasePhotos)
+            model.erasePhotos(names ?: emptySet())
         }) { Text(stringResource(R.string.delete_local),color=Color(0xffffb6bc)) } },
         dismissButton={ TextButton(onClick={ confirm=false }) { Text(stringResource(R.string.cancel),color=accent) } },
         containerColor=Color(0xff132136))

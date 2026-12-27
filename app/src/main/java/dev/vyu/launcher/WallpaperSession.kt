@@ -6,6 +6,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.yield
 import java.lang.ref.WeakReference
 
 // Scoped to one Home viewport and used on the main thread. The settled
@@ -54,15 +56,31 @@ internal fun rememberWallpaper(
     val memory = remember(model, size) { PreviewWalls() }
     // Done can commit an in-flight render. Let it finish without restarting.
     val committed by rememberUpdatedState(saved)
-    SideEffect { memory.trim(saved, key, editing) }
-    return produceState<Wallpaper?>(null, memory, key) {
-        if (size.width <= 0 || size.height <= 0) return@produceState
-        val ready = memory[key] ?: memory.livePreset(key) ?: prepare(context, key, size.width, size.height)
-        ensureActive()
+    val cached = if (size.width > 0 && size.height > 0) {
+        (memory[key] ?: memory.livePreset(key))?.takeIf { it.viewport == size }
+    } else null
+    val async = remember(model, size) { mutableStateOf<Wallpaper?>(null) }
+    SideEffect {
+        memory.trim(saved, key, editing)
+        if (cached != null && cached !== async.value) {
+            if (PhotoVault.accepts(key)) model.photoReadResult(key, cached.isPhoto)
+            memory.publish(committed, key, cached)
+            async.value = cached
+        }
+    }
+    LaunchedEffect(memory, key) {
+        if (size.width <= 0 || size.height <= 0) return@LaunchedEffect
+        if (cached != null) {
+            if (async.value !== cached) async.value = cached
+            return@LaunchedEffect
+        }
+        val ready = prepare(context, key, size.width, size.height)
+        if (!isActive) return@LaunchedEffect
         if (PhotoVault.accepts(key)) model.photoReadResult(key, ready.isPhoto)
         memory.publish(committed, key, ready)
-        value = ready
+        async.value = ready
     }
+    return rememberUpdatedState(cached ?: async.value)
 }
 
 // Prime only the first collection while the editor rests. Interrupt as soon
@@ -101,10 +119,11 @@ internal fun rememberThemeThumbnails(cards: List<Preset>): Map<Preset, ImageBitm
     // Load only the visible collection, even while the slot is being prepared.
     LaunchedEffect(cards) {
         val missing = cards.filterNot { images.containsKey(it) }
-        if (missing.isNotEmpty()) {
-            val loaded = thumbnails(context, missing)
+        for (preset in missing) {
+            val bmp = thumbnail(context, preset)
             ensureActive()
-            images.putAll(loaded.mapValues { it.value.asImageBitmap() })
+            images[preset] = bmp.asImageBitmap()
+            yield()
         }
     }
     return images

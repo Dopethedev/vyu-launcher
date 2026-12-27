@@ -16,21 +16,34 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.SubcomposeLayoutState
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
+import androidx.compose.ui.focus.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.geometry.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.first
+import kotlin.math.roundToInt
+
+private val TabAutoSize = TextAutoSize.StepBased(8.sp, 14.sp)
+private val CardAutoSize = TextAutoSize.StepBased(9.sp, 13.sp)
+private val ActionAutoSize = TextAutoSize.StepBased(9.sp, 14.sp)
+private val StyleAutoSize = TextAutoSize.StepBased(9.sp, 12.sp)
+private val CardShape = RoundedCornerShape(17.dp)
+private val RainbowTones = List(7) { Color.hsv(it * 60f, .78f, 1f) }
+private val RainbowTonesRtl = RainbowTones.asReversed()
 
 @Composable
 fun Pill(id:Int,act:()->Unit) {
@@ -67,19 +80,34 @@ fun Panels() {
 }
 
 // Opening the sheet should only require a placement pass. Keep the slot
-// content and measure policy stable when the toolbar button is tapped.
+// content and measure policy stable when the toolbar button is tapped, and
+// retain the placed sheet off-screen across Cancel while staying in Edit mode.
 @Composable
 private fun CustomizeHost(ui:Session,entry:Animatable<Float,AnimationVector1D>) {
     val slots=remember { SubcomposeLayoutState() }
     val visible=remember(ui) { derivedStateOf {
         ui.panel==Panel.Customize || ui.retainedPanel==Panel.Customize
     } }
+    val retained=remember { mutableStateOf(false) }
+    val editSession=remember { mutableIntStateOf(0) }
+    val hidden=remember(ui) { derivedStateOf { retained.value && !visible.value } }
+    LaunchedEffect(ui) {
+        snapshotFlow { Triple(ui.editing, visible.value, retained.value) }.collect { (editing, vis, ret) ->
+            if(vis && !ret) retained.value=true
+            else if(!editing && !vis && ret) {
+                retained.value=false
+                editSession.intValue++
+            }
+        }
+    }
     BoxWithConstraints(Modifier.fillMaxSize().imePadding()) {
-        val height=maxHeight
-        val content:@Composable ()->Unit={ PanelContent(ui,Panel.Customize,entry,height) }
-        WarmCustomize(ui,slots,visible,constraints,content)
+        val maxH=remember { mutableStateOf(maxHeight) }.apply { value=maxHeight }
+        val content:@Composable ()->Unit=remember(ui,entry,hidden) {
+            { PanelContent(ui,Panel.Customize,entry,maxH.value,hidden) }
+        }
+        WarmCustomize(ui,slots,visible,retained,editSession,constraints,content)
         SubcomposeLayout(slots,Modifier.fillMaxSize()) { limits ->
-            val sheet=if(visible.value) subcompose(Panel.Customize,content).single().measure(limits) else null
+            val sheet=if(visible.value || retained.value) subcompose(Panel.Customize,content).single().measure(limits) else null
             layout(limits.maxWidth,limits.maxHeight) { sheet?.place(0,0) }
         }
     }
@@ -110,24 +138,22 @@ internal class CustomizeWarmup {
 @Composable
 private fun WarmCustomize(
     ui:Session, slots:SubcomposeLayoutState, visible:State<Boolean>,
-    bounds:Constraints, content:@Composable ()->Unit
+    retained:State<Boolean>, editSession:State<Int>, bounds:Constraints, content:@Composable ()->Unit
 ) {
     val available by remember(ui) { derivedStateOf {
-        ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
+        !retained.value && ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
             ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
     } }
-    // Dismissal removes the measured subcomposition. Start a fresh idle
-    // warmup then, while preserving an interrupted slot across swipes.
-    val shown=visible.value
-    val warm=remember(slots,bounds,shown) { CustomizeWarmup() }
-    LaunchedEffect(available,shown,warm) {
-        if(visible.value) warm.finish()
+    val session=editSession.value
+    val warm=remember(slots,session) { CustomizeWarmup() }
+    LaunchedEffect(available,bounds,warm) {
+        if(visible.value || retained.value) warm.finish()
         if(!available || warm.finished) return@LaunchedEffect
-        // Start just after the toolbar's first frame. Waiting until the end
-        // of the edit cue made quick taps pay for the entire sheet at once.
-        withFrameNanos { }
-        if(visible.value || !available) return@LaunchedEffect
         if(warm.pending==null) {
+            // Start just after the toolbar's first frame. Waiting until the end
+            // of the edit cue made quick taps pay for the entire sheet at once.
+            withFrameNanos { }
+            if(visible.value || !available) return@LaunchedEffect
             val work=slots.createPausedPrecomposition(Panel.Customize,content)
             try {
                 while(!work.isComplete) {
@@ -145,34 +171,59 @@ private fun WarmCustomize(
             }
             withFrameNanos { }
         }
-        warm.premeasureIfIdle(available && !visible.value,bounds)
+        snapshotFlow { available && ui.cuePage<0 && !visible.value }.first { it }
+        warm.premeasureIfIdle(available && ui.cuePage<0 && !visible.value,bounds)
     }
 }
 
 @Composable
-private fun PanelContent(ui:Session,panel:Panel,entry:Animatable<Float,AnimationVector1D>,height:Dp) {
+private fun PanelContent(
+    ui:Session, panel:Panel, entry:Animatable<Float,AnimationVector1D>,
+    height:Dp, hidden:State<Boolean>?=null
+) {
     // An unplaced warm slot has no input or semantics. Build it with the
     // same modifiers as an open sheet, adding the shield only on exit.
     val closing by remember(ui,panel) { derivedStateOf {
         ui.retainedPanel==panel && (ui.panel==Panel.None || ui.panel==Panel.Search)
     } }
     val customize=panel==Panel.Customize
+    val isHidden=customize && hidden?.value==true
     val menu=panel==Panel.Menu
-    val preview=customize && ui.themePreview
+    val preview=customize && ui.themePreview && !isHidden
     val systemBars=WindowInsets.systemBars.union(WindowInsets.displayCutout)
     // Keep the sheet mounted. This preserves its scroll position, selected
     // collection, checkbox and pending private photo throughout the preview.
-    val tucked=animateFloatAsState(if(preview) 1f else 0f,Design.panel,label="tuck sheet")
-    val access=if(closing) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+    val tucked=remember { Animatable(0f) }
+    LaunchedEffect(preview,isHidden) {
+        if(isHidden) tucked.snapTo(0f)
+        else {
+            val target=if(preview) 1f else 0f
+            if(tucked.targetValue!=target || tucked.value!=target) tucked.animateTo(target,Design.panel)
+        }
+    }
+    val access=if(closing || isHidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
+    val focusGuard=if(closing || isHidden) Modifier.focusProperties {
+        onEnter={ cancelFocusChange() }
+    }.focusGroup() else Modifier
     var anchor by remember { mutableStateOf(Offset.Zero) }
     val placement=if(customize) Modifier.onGloballyPositioned {
-        anchor=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
+        if(hidden?.value!=true) anchor=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
     } else Modifier
-    Box(Modifier.fillMaxSize().then(access).then(placement)
-        .guardOverlay(panel to preview) { ui.panel==panel && ui.themePreview==preview },contentAlignment=if(customize) Alignment.BottomCenter else Alignment.Center) {
+    val hideLayer=if(customize) Modifier.graphicsLayer {
+        if(hidden?.value==true) {
+            clip=true
+            translationY=size.height+112.dp.toPx()
+            alpha=0f
+        }
+    } else Modifier
+    val overlayGuard=if(isHidden) Modifier else Modifier.guardOverlay(panel to preview) {
+        ui.panel==panel && ui.themePreview==preview
+    }
+    Box(Modifier.fillMaxSize().then(placement).then(hideLayer).then(access).then(focusGuard)
+        .then(overlayGuard),contentAlignment=if(customize) Alignment.BottomCenter else Alignment.Center) {
         // Back can arrive between down and up, before the next composition.
         // The old target must not dismiss a newly exposed surface as well.
-        if(!preview) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) {
+        if(!preview && !isHidden) Box(Modifier.matchParentSize().clickable(interactionSource=null,indication=null) {
             if(ui.panel==panel && !ui.themePreview) ui.back()
         })
         val sheetAccess=if(preview) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
@@ -196,11 +247,14 @@ private fun PanelContent(ui:Session,panel:Panel,entry:Animatable<Float,Animation
         }.padding(horizontal=if(menu)32.dp else 14.dp,vertical=10.dp)
             .widthIn(max=if(menu)312.dp else 460.dp).fillMaxWidth()
             .heightIn(max=height*if(customize).65f else .94f)
-            .then(if(customize) Modifier.onSizeChanged { ui.sheetSize=it } else Modifier),
-            34.dp,true,sheetAnchor=if(customize) ({ anchor }) else null) {
+            .then(if(customize) Modifier.onPlaced {
+                if(hidden?.value!=true && ui.panel==Panel.Customize && ui.sheetSize!=it.size) ui.sheetSize=it.size
+            } else Modifier),
+            34.dp,true,
+            sheetAnchor=if(customize) ({ anchor }) else null) {
             if (panel==Panel.Settings) SettingsPanel()
             else if (panel==Panel.Organize) OrganizePanel()
-            else if (customize) Customize() else Column(
+            else if (customize) Customize(hidden) else Column(
                 Modifier.verticalScroll(rememberScrollState()).padding(18.dp),
                 verticalArrangement=Arrangement.spacedBy(5.dp)) {
                 when(panel) {
@@ -259,7 +313,7 @@ private fun Menu() {
         runCatching { ui.model.apps.launcher.startAppDetailsActivity(app.component,ui.model.apps.user,null,null) }
             .onFailure { ui.model.message(R.string.unavailable) }
     }
-    Line(R.string.settings) { ui.panel=Panel.Settings }
+    Line(R.string.settings) { ui.leaveOverlays(); ui.panel=Panel.Settings }
     if(onHome) Line(R.string.remove,danger=true) {
         if (ui.panel!=Panel.Menu || ui.menuId!=id) return@Line
         ui.change(ui.home.remove(id))
@@ -275,14 +329,17 @@ private fun MovePanel() {
     Text(stringResource(R.string.move_to),fontSize=24.sp,fontWeight=FontWeight.SemiBold)
     if(ui.menuId!=CLOCK && ui.home[ui.home.find(ui.menuId)]?.let { it.id!=ui.menuId || !it.folder }==true)
         Line(R.string.group,group) { group=!group }
+    val prevLabel=stringResource(R.string.previous)
+    val nextLabel=stringResource(R.string.next)
+    val rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.SpaceBetween) {
-        TextButton(enabled=page>0,onClick={page--}) { Text("‹",Modifier.semantics {
-            contentDescription=ui.activity.getString(R.string.previous)
-        },fontSize=26.sp) }
+        TextButton(enabled=page>0,onClick={page--},modifier=Modifier.semantics { contentDescription=prevLabel }) {
+            Text(if(rtl) "›" else "‹",Modifier.clearAndSetSemantics {},fontSize=26.sp)
+        }
         Text(if(page==ui.pages)stringResource(R.string.new_page) else stringResource(R.string.page,page+1))
-        TextButton(enabled=page<ui.pages,onClick={page++}) { Text("›",Modifier.semantics {
-            contentDescription=ui.activity.getString(R.string.next)
-        },fontSize=26.sp) }
+        TextButton(enabled=page<ui.pages,onClick={page++},modifier=Modifier.semantics { contentDescription=nextLabel }) {
+            Text(if(rtl) "‹" else "›",Modifier.clearAndSetSemantics {},fontSize=26.sp)
+        }
     }
     repeat(ui.capacity/ui.columns+1) { row ->
         val dock=row==ui.capacity/ui.columns
@@ -291,8 +348,10 @@ private fun MovePanel() {
             repeat(if(dock) DOCK else ui.columns) { x ->
                 val i=if(dock)x else DOCK+page*ui.capacity+row*ui.columns+x
                 val tile=ui.home[i]
-                val name=tile?.let { LocalInventory.current[it.id]?.label ?: it.title }
-                    ?: stringResource(R.string.slot,i+1)
+                val name=tile?.let {
+                    if(it.id==CLOCK) stringResource(R.string.time)
+                    else LocalInventory.current[it.id]?.label ?: it.title.ifEmpty { stringResource(R.string.unavailable) }
+                } ?: stringResource(R.string.slot,i+1)
                 Box(Modifier.weight(1f).height(56.dp).padding(3.dp).clip(RoundedCornerShape(13.dp))
                     .background(Color.White.copy(.12f)).semantics { contentDescription=name }.clickable {
                         ui.change(ui.home.move(ui.menuId,i,group,ui.activity.getString(R.string.folder)))
@@ -308,13 +367,20 @@ private fun MovePanel() {
 }
 
 @Composable
-private fun ThemeStrip(look:Look,savedWall:String,update:(Preset,Boolean)->Unit) {
-    val palette=LocalPalette.current
+private fun ThemeStrip(look:Look,savedWall:String,isHidden:Boolean,update:(Preset,Boolean)->Unit) {
+    val palette=Preset.forWall(look.wall)
+    val defaultGroup=remember(savedWall) {
+        Preset.entries.firstOrNull { it.wall == savedWall }?.group ?: ThemeGroup.Studio
+    }
     var wallpaperOnly by remember { mutableStateOf(false) }
-    // Undo can change the saved collection while the warm slot is hidden.
+    // Undo can change the saved collection while the warm or retained slot is hidden.
     // Previewing a different wallpaper must not reset the user's tab.
-    var group by remember(savedWall) {
-        mutableStateOf(Preset.entries.firstOrNull { it.wall == savedWall }?.group ?: ThemeGroup.Studio)
+    var group by remember(defaultGroup) { mutableStateOf(defaultGroup) }
+    LaunchedEffect(isHidden,defaultGroup) {
+        if(isHidden) {
+            if(wallpaperOnly) wallpaperOnly=false
+            if(group!=defaultGroup) group=defaultGroup
+        }
     }
     val cards=remember(group) { Preset.entries.filter { it.group==group } }
     val images=rememberThemeThumbnails(cards)
@@ -334,6 +400,7 @@ private fun ThemeStrip(look:Look,savedWall:String,update:(Preset,Boolean)->Unit)
             }
         }
     }
+    val largeFont=LocalDensity.current.fontScale>1.25f
     Row(Modifier.fillMaxWidth().selectableGroup().clip(RoundedCornerShape(18.dp))
         .background(Color.Black.copy(.2f)).padding(horizontal=3.dp)) {
         ThemeGroup.entries.forEach { section ->
@@ -341,13 +408,15 @@ private fun ThemeStrip(look:Look,savedWall:String,update:(Preset,Boolean)->Unit)
             val fill=animateColorAsState(if (active) Color.White.copy(.2f) else Color.Transparent,
                 tween(140),label="collection")
             // Leave room for the longest tab at 320 dp with enlarged text.
-            val wide=section==ThemeGroup.Classics && androidx.compose.ui.platform.LocalDensity.current.fontScale>1.25f
+            val wide=section==ThemeGroup.Classics && largeFont
             Box(Modifier.weight(if(wide)1.17f else 1f).clip(RoundedCornerShape(16.dp))
                 .selectable(active,role=Role.Tab) { group=section }
                 .heightIn(min=48.dp).padding(vertical=4.dp),contentAlignment=Alignment.Center) {
-                Box(Modifier.matchParentSize().drawBehind { drawRoundRect(fill.value,cornerRadius=CornerRadius(15.dp.toPx())) })
+                Box(Modifier.matchParentSize().drawBehind {
+                    if(fill.value.alpha>0f) drawRoundRect(fill.value,cornerRadius=CornerRadius(15.dp.toPx()))
+                })
                 Text(stringResource(section.label),Modifier.padding(horizontal=3.dp,vertical=6.dp),
-                    maxLines=1,autoSize=TextAutoSize.StepBased(8.sp,14.sp),
+                    maxLines=1,autoSize=TabAutoSize,
                     fontWeight=if(active) FontWeight.SemiBold else FontWeight.Medium,
                     color=Color.White.copy(if(active)1f else .78f),textAlign=TextAlign.Center)
             }
@@ -357,14 +426,15 @@ private fun ThemeStrip(look:Look,savedWall:String,update:(Preset,Boolean)->Unit)
         horizontalArrangement=Arrangement.spacedBy(9.dp)) {
         cards.forEach { preset ->
             val chosen=if(wallpaperOnly) look.wall==preset.wall else preset.matches(look)
-            val shape=RoundedCornerShape(17.dp)
-            Column(Modifier.weight(1f).clip(shape).selectable(chosen,role=Role.RadioButton) {
+            val thumb=images[preset]
+            Column(Modifier.weight(1f).selectable(chosen,role=Role.RadioButton) {
                 update(preset,wallpaperOnly)
             },horizontalAlignment=Alignment.CenterHorizontally) {
                 Box(Modifier.fillMaxWidth().heightIn(max=160.dp).aspectRatio(2f/3f)
-                    .clip(shape).background(preset.shade)
-                    .border(if(chosen) 2.dp else .8.dp,if(chosen) preset.accent else Color.White.copy(.25f),shape)) {
-                    images[preset]?.let { Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) }
+                    .clip(CardShape)
+                    .then(if(thumb==null) Modifier.background(preset.shade) else Modifier)
+                    .border(if(chosen) 2.dp else .8.dp,if(chosen) preset.accent else Color.White.copy(.25f),CardShape)) {
+                    thumb?.let { Image(it,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop) }
                     if(chosen) Box(Modifier.align(Alignment.TopEnd).padding(7.dp).size(20.dp)
                         .background(preset.accent,CircleShape),contentAlignment=Alignment.Center) { Tick(Color.Black) }
                 }
@@ -372,7 +442,7 @@ private fun ThemeStrip(look:Look,savedWall:String,update:(Preset,Boolean)->Unit)
                 // Allow wrapping at word boundaries for large accessibility text.
                 val lines=if ('-' in name || ' ' in name) 2 else 1
                 Text(name,Modifier.padding(top=6.dp,bottom=2.dp),
-                    autoSize=TextAutoSize.StepBased(9.sp,13.sp),maxLines=lines,lineHeight=16.sp,
+                    autoSize=CardAutoSize,maxLines=lines,lineHeight=16.sp,
                     fontWeight=if(chosen) FontWeight.Bold else FontWeight.Medium,
                     color=if(chosen) preset.accent else Color.White,textAlign=TextAlign.Center)
             }
@@ -391,19 +461,35 @@ private fun Tick(color:Color) {
 }
 
 @Composable
-private fun Customize() {
+private fun Customize(hidden:State<Boolean>?) {
     val ui=LocalSession.current
     val saved=ui.home.look
+    val currentSaved by rememberUpdatedState(saved)
     var previous by remember(saved) { mutableStateOf(saved) }
     // Opening copies the saved look into the draft. Equal values can reuse
     // the precomposed controls. Retain the last selection during dismissal.
     val look by remember(ui,saved) { derivedStateOf(structuralEqualityPolicy()) { ui.draft ?: previous } }
     SideEffect { previous=look }
+    val scrollState=rememberScrollState()
     val scope=rememberCoroutineScope()
     var pending by remember { mutableStateOf<Job?>(null) }
     val drafts = remember { mutableSetOf<String>() }
     DisposableEffect(ui) {
         onDispose { drafts.forEach(ui.model::discardDraft) }
+    }
+    LaunchedEffect(ui.panel) {
+        if(ui.panel!=Panel.Customize) pending?.cancel()
+    }
+    val isHidden=hidden?.value==true
+    LaunchedEffect(isHidden) {
+        if(isHidden) {
+            if(previous!=currentSaved) previous=currentSaved
+            if(scrollState.value!=0) scrollState.scrollTo(0)
+            if(drafts.isNotEmpty()) {
+                drafts.toList().forEach(ui.model::discardDraft)
+                drafts.clear()
+            }
+        }
     }
     LaunchedEffect(look.wall) {
         for (old in drafts.toList()) if (old != look.wall) {
@@ -415,22 +501,25 @@ private fun Customize() {
         if(uri!=null && ui.draft!=null) {
             pending?.cancel()
             pending=scope.launch {
-                val path=importPhoto(ui.activity,uri)
-                val current=ui.draft
-                when {
-                    path == null -> ui.model.message(R.string.photo_error)
-                    current == null || ui.panel != Panel.Customize -> ui.model.discardDraft(path)
-                    else -> {
-                        drafts.add(path)
-                        ui.draft=current.copy(wall=path)
+                try {
+                    val path=importPhoto(ui.activity,uri)
+                    val current=ui.draft
+                    when {
+                        path == null -> if(ui.panel == Panel.Customize && ui.draft != null) ui.model.message(R.string.photo_error)
+                        current == null || ui.panel != Panel.Customize -> ui.model.discardDraft(path)
+                        else -> {
+                            drafts.add(path)
+                            ui.draft=current.copy(wall=path)
+                        }
                     }
+                } finally {
+                    if(pending===currentCoroutineContext()[Job]) pending=null
                 }
-                pending=null
             }
         }
     }
-    val accent=LocalPalette.current.accent
-    val largeText=androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.25f
+    val accent=Preset.forWall(look.wall).accent
+    val largeText=LocalDensity.current.fontScale > 1.25f
     Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -441,7 +530,7 @@ private fun Customize() {
                     }
                 },contentPadding=PaddingValues(horizontal=4.dp)) {
                     Text(stringResource(R.string.cancel),color=Color.White,maxLines=1,
-                        autoSize=TextAutoSize.StepBased(9.sp,14.sp))
+                        autoSize=ActionAutoSize)
                 }
             }
             Box(Modifier.weight(if(largeText)1.2f else 1.5f),contentAlignment=Alignment.Center) {
@@ -451,7 +540,7 @@ private fun Customize() {
                     .heightIn(min=48.dp).padding(vertical=5.dp)
                     .background(Color.White.copy(.13f),CircleShape).padding(horizontal=10.dp,vertical=7.dp),
                     verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                    if (!largeText) Canvas(Modifier.size(18.dp,14.dp)) {
+                    if (!largeText) Spacer(Modifier.size(18.dp,14.dp).drawWithCache {
                         val w=size.width
                         val h=size.height
                         val eye=Path().apply {
@@ -460,11 +549,15 @@ private fun Customize() {
                             cubicTo(.72f*w,1.19f*h,.28f*w,1.19f*h,.04f*w,h/2)
                             close()
                         }
-                        drawPath(eye,Color.White,style=androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx()))
-                        drawCircle(Color.White,.18f*h)
-                    }
+                        val stroke=androidx.compose.ui.graphics.drawscope.Stroke(1.4.dp.toPx())
+                        val pupil=.18f*h
+                        onDrawBehind {
+                            drawPath(eye,Color.White,style=stroke)
+                            drawCircle(Color.White,pupil)
+                        }
+                    })
                     Text(stringResource(R.string.preview_theme),fontWeight=FontWeight.SemiBold,
-                        autoSize=TextAutoSize.StepBased(9.sp,14.sp),maxLines=1,textAlign=TextAlign.Center)
+                        autoSize=ActionAutoSize,maxLines=1,textAlign=TextAlign.Center)
                 }
             }
             Box(Modifier.weight(1f),contentAlignment=Alignment.CenterEnd) {
@@ -478,17 +571,17 @@ private fun Customize() {
                     colors=ButtonDefaults.textButtonColors(contentColor=accent),
                     contentPadding=PaddingValues(horizontal=6.dp)) {
                     if(pending==null) Text(stringResource(R.string.done),fontWeight=FontWeight.Bold,
-                        autoSize=TextAutoSize.StepBased(9.sp,14.sp),maxLines=1)
+                        autoSize=ActionAutoSize,maxLines=1)
                     else CircularProgressIndicator(Modifier.size(18.dp),color=accent,strokeWidth=2.dp)
                 }
             }
         }
         // Keep the scroll position in the standard placement layer. Stretch
         // overscroll rendered a screen-sized texture even at the two stops.
-        Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState(),overscrollEffect=null)
+        Column(Modifier.weight(1f,fill=false).verticalScroll(scrollState,overscrollEffect=null)
             .padding(bottom=5.dp),
             verticalArrangement=Arrangement.spacedBy(5.dp)) {
-            ThemeStrip(look,saved.wall) { preset,wallpaperOnly ->
+            ThemeStrip(look,saved.wall,isHidden) { preset,wallpaperOnly ->
                 pending?.cancel()
                 pending=null
                 ui.editDraft { if(wallpaperOnly) it.copy(wall=preset.wall) else preset.applyTo(it) }
@@ -505,6 +598,7 @@ private fun Customize() {
                 Box(Modifier.weight(1f)) { Line(R.string.reduce,look.reduced) { ui.editDraft { it.copy(reduced=!it.reduced) } } }
                 Box(Modifier.weight(1f)) { Line(R.string.settings) {
                     if (ui.panel!=Panel.Customize || ui.themePreview || ui.draft==null) return@Line
+                    pending?.cancel()
                     ui.draft=null
                     ui.panel=Panel.Settings
                 } }
@@ -516,6 +610,7 @@ private fun Customize() {
 @Composable
 private fun IconOptions(look: Look) {
     val ui=LocalSession.current
+    val accent=Preset.forWall(look.wall).accent
     Text(stringResource(R.string.styles),Modifier.padding(top=8.dp,bottom=4.dp),fontWeight=FontWeight.SemiBold,fontSize=17.sp)
     val preview=LocalInventory.current.values.firstOrNull()
     // Keep the four icon samples together as the sheet slides. This short
@@ -530,19 +625,21 @@ private fun IconOptions(look: Look) {
         Finish.entries.forEachIndexed { index,style ->
             val active=look.style==style
             val bg=animateColorAsState(Color.White.copy(if(active).22f else .04f),label="selection")
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(17.dp)).drawBehind { drawRect(bg.value) }
-                .selectable(active,role=Role.RadioButton) { ui.editDraft { it.copy(style=style) } }.padding(vertical=10.dp),
+            Column(Modifier.weight(1f).clip(CardShape).drawBehind { drawRect(bg.value) }
+                .selectable(active,role=Role.RadioButton) {
+                    ui.editDraft { it.copy(style=style,iconSet=if(style==Finish.Tinted) it.iconSet else "") }
+                }.padding(vertical=10.dp),
                 horizontalAlignment=Alignment.CenterHorizontally) {
                 ArtworkIcon(preview,41.dp,look.copy(style=style))
                 Spacer(Modifier.height(5.dp))
                 Text(stringResource(labels[index]),textAlign=TextAlign.Center,
-                    autoSize=TextAutoSize.StepBased(9.sp,12.sp),maxLines=1,
-                    color=if(active) LocalPalette.current.accent else Color.White,
+                    autoSize=StyleAutoSize,maxLines=1,
+                    color=if(active) accent else Color.White,
                     fontWeight=if(active) FontWeight.SemiBold else FontWeight.Normal)
             }
         }
     }
-    if(look.style==Finish.Tinted) GlassSlider(look.hue,360,stringResource(R.string.hue),rainbow=true) { hue ->
+    if(look.style==Finish.Tinted) GlassSlider(look.hue,360,stringResource(R.string.hue),accent,rainbow=true) { hue ->
         ui.editDraft { it.copy(hue=hue, iconSet="") }
     }
     Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
@@ -553,9 +650,9 @@ private fun IconOptions(look: Look) {
     Row(Modifier.fillMaxWidth().padding(horizontal=6.dp,vertical=3.dp),
         verticalAlignment=Alignment.CenterVertically) {
         Text(opacity,Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Medium)
-        Text(stringResource(R.string.amount,look.opacity),fontSize=14.sp,color=LocalPalette.current.accent)
+        Text(stringResource(R.string.amount,look.opacity),fontSize=14.sp,color=accent)
     }
-    GlassSlider(look.opacity,100,opacity,enabled=!look.reduced) { opacity ->
+    GlassSlider(look.opacity,100,opacity,accent,enabled=!look.reduced) { opacity ->
         ui.editDraft { it.copy(opacity=opacity) }
     }
 }
@@ -563,22 +660,27 @@ private fun IconOptions(look: Look) {
 // Keep Material's adjustable semantics, keyboard and RTL handling, with a custom track and thumb.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GlassSlider(value:Int, max:Int, label:String, enabled:Boolean=true,
+private fun GlassSlider(value:Int, max:Int, label:String, accent:Color, enabled:Boolean=true,
                         rainbow:Boolean=false, change:(Int)->Unit) {
-    val accent=LocalPalette.current.accent
-    val tones=remember { (0..6).map { Color.hsv(it*60f,.78f,1f) } }
-    Slider(value.toFloat(),{ change(it.toInt()) },Modifier.semantics { contentDescription=label }
+    Slider(value.toFloat(),{ change(it.roundToInt()) },Modifier.semantics { contentDescription=label }
         .alpha(if(enabled)1f else .42f),enabled=enabled,valueRange=0f..max.toFloat(),
         thumb={
             Box(Modifier.size(32.dp,27.dp).shadow(4.dp,CircleShape)
                 .background(if(rainbow) Color.hsv(value.toFloat(),.66f,1f) else Color.White,CircleShape)
                 .border(2.dp,Color.White,CircleShape))
         },track={
-            Canvas(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)) {
-                if(rainbow) drawRect(Brush.horizontalGradient(tones)) else {
-                    drawRect(Color.White.copy(.22f))
-                    drawRect(accent,size=Size(size.width*value/max,size.height))
+            Spacer(Modifier.fillMaxWidth().height(8.dp).clip(CircleShape).drawWithCache {
+                val rainbowBrush=if(rainbow) Brush.horizontalGradient(
+                    if(layoutDirection==LayoutDirection.Rtl) RainbowTonesRtl else RainbowTones
+                ) else null
+                onDrawBehind {
+                    if(rainbowBrush!=null) drawRect(rainbowBrush) else {
+                        drawRect(Color.White.copy(.22f))
+                        val fillW=size.width*value/max
+                        val left=if(layoutDirection==LayoutDirection.Rtl) size.width-fillW else 0f
+                        drawRect(accent,topLeft=Offset(left,0f),size=Size(fillW,size.height))
+                    }
                 }
-            }
+            })
         })
 }

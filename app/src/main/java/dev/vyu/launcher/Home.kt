@@ -10,6 +10,7 @@ import androidx.compose.foundation.pager.*
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
+import androidx.compose.ui.focus.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.*
@@ -17,6 +18,7 @@ import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -50,20 +52,59 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         EditCue(ui)
         WarmThemeCards(ui)
         val dragging by remember { derivedStateOf { ui.drag!=null } }
+        var prevPages by remember { mutableIntStateOf(pages) }
+        var onLibrary by remember { mutableStateOf(false) }
         LaunchedEffect(dragging) {
             extra=dragging
-            if(!dragging && ui.editing && pager.currentPage>=normalPages) pager.scrollToPage(normalPages-1)
         }
-        ui.columns=columns
-        ui.capacity=capacity
-        SideEffect { model.pageCapacity=capacity }
-        ui.pages=pages
-        ui.rtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+        LaunchedEffect(pager,pages) {
+            snapshotFlow { pager.settledPage to pager.isScrollInProgress }.collect { (settled,scrolling) ->
+                if(!scrolling && pages==prevPages) onLibrary=settled>=pages
+            }
+        }
+        LaunchedEffect(pages,normalPages,dragging) {
+            if(pages!=prevPages) {
+                val wasLibrary=if(pages>prevPages) pager.currentPage==prevPages else onLibrary
+                if(wasLibrary) {
+                    pager.scrollToPage(pages)
+                    onLibrary=true
+                } else if(!dragging && pager.currentPage>=normalPages) {
+                    pager.scrollToPage((normalPages-1).coerceAtLeast(0))
+                    onLibrary=false
+                }
+                prevPages=pages
+            } else if(!dragging && !onLibrary && pager.currentPage>=normalPages && pager.currentPage<pages) {
+                pager.scrollToPage((normalPages-1).coerceAtLeast(0))
+            }
+        }
+        val isRtl=LocalLayoutDirection.current==LayoutDirection.Rtl
+        SideEffect {
+            ui.columns=columns
+            ui.capacity=capacity
+            model.pageCapacity=capacity
+            ui.pages=pages
+            ui.normalPages=normalPages
+            ui.rtl=isRtl
+        }
         val requested=ui.draft ?: layout.look
         val inventory=model.catalog.byId
         val guard = remember(activity) { ScreenGuard(activity.window) }
         ProtectWindow(guard,requested.protectPhotos && PhotoVault.accepts(requested.wall))
         val wall by rememberWallpaper(model,size,layout.look.wall,requested.wall,ui.draft!=null)
+        val wallReady=wall!=null
+        LaunchedEffect(wallReady) {
+            if(wallReady) {
+                delay(600)
+                warmShadersIfCold(activity,wall?.lens)
+            }
+        }
+        LaunchedEffect(layout.look.wall,wall) {
+            val current=wall
+            if(PhotoVault.accepts(layout.look.wall) && current?.key==layout.look.wall &&
+                !current.isPhoto && !model.migrationFailed) {
+                model.photoReadResult(layout.look.wall,false)
+            }
+        }
         // Selection feedback in the sheet is immediate. Publish one coordinated
         // change to the glass, icons and background once its image is ready.
         var displayed by remember { mutableStateOf(requested) }
@@ -78,23 +119,36 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
         LaunchedEffect(layout.slots,ui.folder?.id) {
             ui.folder?.let { active -> ui.folder=layout[layout.find(active.id)]?.takeIf(Tile::folder) }
         }
-        PagerEvents(ui,pages,fromHome)
+        PagerEvents(ui,pages,prevPages,fromHome)
         val expanded=overlayDepth(ui)
         val preview=customizationDepth(ui)
         val status = rememberDeviceStatus()
         // Library and retained search may have hundreds of hidden miniatures.
         // Keep them on the committed theme through a Home-only preview.
         val saved=rememberSettledTheme(layout.look,wall,size)
+        val print=printFor(look.wall)
+        val palette=Preset.forWall(look.wall)
+        val glassOpacity=look.opacity/100f
+        val wallState=rememberUpdatedState(wall)
+        val paletteState=rememberUpdatedState(palette)
+        val glassOpacityState=rememberUpdatedState(glassOpacity)
+        val reducedGlassState=rememberUpdatedState(look.reduced)
+        val plateState=rememberUpdatedState(look.plate)
+        val printState=rememberUpdatedState(print)
 
-        CompositionLocalProvider(LocalSession provides ui, LocalWall provides wall, LocalStatus provides status,
-            LocalPrint provides printFor(look.wall), LocalPlate provides look.plate,
-            LocalPalette provides Preset.forWall(look.wall), LocalIconFinish provides rememberIconFinish(look),
+        CompositionLocalProvider(LocalSession provides ui, LocalWall provides wall, LocalWallState provides wallState,
+            LocalStatus provides status,
+            LocalPrint provides print, LocalPrintState provides printState,
+            LocalPlate provides look.plate, LocalPlateState provides plateState,
+            LocalPalette provides palette, LocalPaletteState provides paletteState,
+            LocalIconFinish provides rememberIconFinish(look),
             LocalControls provides Controls(look.large, requested.showStatus, requested.chargeAnimation, requested.hideBeforeTyping),
-            LocalReducedGlass provides look.reduced,
-            LocalApps provides model.apps, LocalInventory provides inventory, LocalViewport provides size, LocalGlassOpacity provides look.opacity/100f) {
+            LocalReducedGlass provides look.reduced, LocalReducedGlassState provides reducedGlassState,
+            LocalApps provides model.apps, LocalInventory provides inventory, LocalViewport provides size,
+            LocalGlassOpacity provides glassOpacity, LocalGlassOpacityState provides glassOpacityState) {
             Backdrop(wall,guard,requested.protectPhotos)
             fun libraryOffset()=(pager.currentPage+pager.currentPageOffsetFraction-pages+1).coerceIn(0f,1f)
-            wall?.let { prepared -> Image(remember(prepared) { prepared.dim.asImageBitmap() },null,Modifier.fillMaxSize().graphicsLayer {
+            wall?.let { prepared -> Image(prepared.dimBitmap,null,Modifier.fillMaxSize().graphicsLayer {
                 compositingStrategy=CompositingStrategy.ModulateAlpha
                 alpha=max(max(expanded.value,ui.progress),libraryOffset()).coerceIn(0f,1f)
             },contentScale=ContentScale.FillBounds) }
@@ -127,15 +181,19 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                 val gridHeight=height-tray-64.dp
                 val gap=if(compact) 0.dp else 12.dp
                 val step=((gridHeight-gap)/rows).coerceIn(68.dp,112.dp)
-                // After the sheet settles its opaque lens completely covers some
-                // rows. Skip those display lists until Preview or dismissal.
+                // Once the sheet covers the lower display, skip those hidden display
+                // lists until Preview or dismissal using the animated sheet top edge.
                 val screen=with(density) { IntSize(usableWidth.roundToPx(),height.roundToPx()) }
-                val coveredFrom=remember(screen,preview,density) { derivedStateOf(structuralEqualityPolicy()) {
-                    val sheet=ui.sheetSize
-                    if(ui.panel==Panel.Customize && !ui.themePreview && preview.value>=.999f &&
-                        sheet.width>=screen.width*.85f && screen.height>=with(density){ 400.dp.toPx() })
-                        (screen.height-sheet.height+with(density){ 38.dp.toPx() })/.84f
-                    else Float.POSITIVE_INFINITY
+                val bufferPx=with(density) { 48.dp.toPx() }
+                val minHeightPx=with(density) { 400.dp.toPx() }
+                val coveredFrom=remember(screen,preview,bufferPx,minHeightPx) { derivedStateOf(structuralEqualityPolicy()) {
+                    if(ui.panel==Panel.Customize && !ui.themePreview && preview.value>.85f &&
+                        screen.height>=minHeightPx) {
+                        val sheet=ui.sheetSize
+                        if(sheet.width>=screen.width*.85f && sheet.height>0) {
+                            (screen.height-sheet.height+bufferPx)/(1f-.16f)
+                        } else Float.POSITIVE_INFINITY
+                    } else Float.POSITIVE_INFINITY
                 } }
                 val pullDistance=with(density){ 135.dp.toPx() }
                 val dragState=rememberDraggableState { delta ->
@@ -152,7 +210,9 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                 } }
                 Box(Modifier.fillMaxSize().semantics {
                     if(covered) hideFromAccessibility()
-                }.graphicsLayer {
+                }.focusProperties {
+                    onEnter={ if(covered) cancelFocusChange() }
+                }.focusGroup().graphicsLayer {
                     val depth=max(expanded.value,ui.progress)
                     // Home cells occupy separate slots. Avoid allocating a full
                     // display-sized alpha buffer when fading the grid and dock.
@@ -167,8 +227,14 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                         userScrollEnabled=!blocked && !dragging && !ui.libraryQuery && ui.category==null,
                         beyondViewportPageCount=if(cachePages) minOf(neighbors,pages) else 0) { page ->
                         val plane=remember(inset) { GlassPlane(inset) }
+                        LaunchedEffect(plane,page) {
+                            snapshotFlow { ui.cuePage==page }.collect { plane.frozen=it }
+                        }
                         CompositionLocalProvider(LocalPlane provides plane) {
-                            Box(Modifier.fillMaxSize().onPlaced { plane.root=it }) {
+                            Box(Modifier.fillMaxSize().onPlaced {
+                                plane.frozen=ui.cuePage==page
+                                plane.root=it
+                            }) {
                                 if(page==pages) Box(Modifier.fillMaxSize().graphicsLayer {
                                     if(cachePages) compositingStrategy=CompositingStrategy.Offscreen
                                 }) {
@@ -220,11 +286,17 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                     }
                     CompositionLocalProvider(LocalPlane provides dockPlane) {
                         val dockY=with(density){ (height-tray-62.dp).toPx() }
-                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().drawWithContent {
-                            if(dockY<coveredFrom.value) drawContent()
-                        }.graphicsLayer {
-                            translationX=size.width*libraryOffset()*(if(ui.rtl) 1f else -1f)
-                        }.onPlaced { dockPlane.root=it },horizontalAlignment=Alignment.CenterHorizontally) {
+                        val dockHidden by remember(pager,ui) { derivedStateOf { pager.currentPage>=ui.pages } }
+                        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .then(if(dockHidden) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier)
+                            .focusProperties {
+                                onEnter={ if(dockHidden) cancelFocusChange() }
+                            }.focusGroup()
+                            .drawWithContent {
+                                if(dockY<coveredFrom.value) drawContent()
+                            }.graphicsLayer {
+                                translationX=size.width*libraryOffset()*(if(ui.rtl) 1f else -1f)
+                            }.onPlaced { dockPlane.root=it },horizontalAlignment=Alignment.CenterHorizontally) {
                             Toolbar(ui,pager,pages)
                             Box(Modifier.graphicsLayer {
                                 compositingStrategy=if(cachePages) CompositingStrategy.Offscreen else CompositingStrategy.Auto
@@ -245,8 +317,8 @@ fun Home(model:Model,layout:Layout,homeSequence:Int,fromHome:Boolean) {
                     val used=if(last==null) 0 else 1+last/columns
                     gridHeight-gap-step*used
                 }
-                DragLayer(size.width)
                 FolderLayer()
+                DragLayer()
                 SettledTheme(saved) { SearchHost(ui,inset,cachePages) }
                 Panels()
             }
@@ -270,9 +342,22 @@ private fun rememberSettledTheme(look:Look,wall:Wallpaper?,size:IntSize):Settled
 @Composable
 private fun SettledTheme(saved:SettledAppearance,content:@Composable ()->Unit) {
     val look=saved.look
-    CompositionLocalProvider(LocalWall provides saved.wall, LocalPlate provides look.plate, LocalIconFinish provides rememberIconFinish(look),
-        LocalReducedGlass provides look.reduced, LocalGlassOpacity provides look.opacity/100f,
-        LocalPalette provides Preset.forWall(look.wall),content=content)
+    val print=printFor(look.wall)
+    val palette=Preset.forWall(look.wall)
+    val glassOpacity=look.opacity/100f
+    val wallState=rememberUpdatedState(saved.wall)
+    val paletteState=rememberUpdatedState(palette)
+    val glassOpacityState=rememberUpdatedState(glassOpacity)
+    val reducedGlassState=rememberUpdatedState(look.reduced)
+    val plateState=rememberUpdatedState(look.plate)
+    val printState=rememberUpdatedState(print)
+    CompositionLocalProvider(LocalWall provides saved.wall, LocalWallState provides wallState,
+        LocalPrint provides print, LocalPrintState provides printState,
+        LocalPlate provides look.plate, LocalPlateState provides plateState,
+        LocalIconFinish provides rememberIconFinish(look),
+        LocalReducedGlass provides look.reduced, LocalReducedGlassState provides reducedGlassState,
+        LocalGlassOpacity provides glassOpacity, LocalGlassOpacityState provides glassOpacityState,
+        LocalPalette provides palette, LocalPaletteState provides paletteState, content=content)
 }
 
 // A single gesture cue, then leave the GPU idle. The stagger is calculated
@@ -359,12 +444,11 @@ private fun Backdrop(wall:Wallpaper?,guard:ScreenGuard,protect:Boolean) {
 
 @Composable
 private fun WallpaperLayer(wall:Wallpaper,opacity:Animatable<Float,AnimationVector1D>?) {
-    val bitmap=remember(wall.image) { wall.image.asImageBitmap() }
     Canvas(Modifier.fillMaxSize().graphicsLayer {
         compositingStrategy=CompositingStrategy.ModulateAlpha
         alpha=opacity?.value ?: 1f
     }) {
-        drawImage(bitmap,dstSize=IntSize(size.width.roundToInt(),size.height.roundToInt()))
+        drawImage(wall.imageBitmap,dstSize=IntSize(size.width.roundToInt(),size.height.roundToInt()))
     }
 }
 
@@ -376,9 +460,12 @@ private fun PaperSystemBars(activity:android.app.Activity, ui:Session) {
         ui.folder==null && ui.pager.currentPage<ui.pages && ui.progress<.5f &&
             (ui.panel==Panel.None || ui.panel==Panel.Customize || ui.panel==Panel.Search)
     } }
-    DisposableEffect(bars,home) {
+    val lightNav by remember(ui) { derivedStateOf {
+        home && (ui.panel!=Panel.Customize || ui.themePreview)
+    } }
+    DisposableEffect(bars,home,lightNav) {
         bars.isAppearanceLightStatusBars=home
-        bars.isAppearanceLightNavigationBars=home
+        bars.isAppearanceLightNavigationBars=lightNav
         onDispose {
             bars.isAppearanceLightStatusBars=false
             bars.isAppearanceLightNavigationBars=false
@@ -388,16 +475,17 @@ private fun PaperSystemBars(activity:android.app.Activity, ui:Session) {
 
 // Keep page changes, modal state and Search out of Home's layout scope.
 @Composable
-private fun PagerEvents(ui:Session,pages:Int,fromHome:Boolean) {
+private fun PagerEvents(ui:Session,pages:Int,prevPages:Int,fromHome:Boolean) {
     val pager=ui.pager
-    LaunchedEffect(pager.settledPage,pages) {
-        if(pager.settledPage!=pages) {
+    LaunchedEffect(pager.settledPage,pages,prevPages) {
+        if(pages==prevPages && pager.settledPage<pages) {
             ui.libraryQuery=false
             ui.category=null
             if(ui.panel!=Panel.Search) ui.query=""
         }
     }
-    BackHandler(fromHome || ui.panel!=Panel.None || ui.editing || ui.folder!=null || pager.currentPage>0) { ui.back() }
+    BackHandler(fromHome || ui.panel!=Panel.None || ui.retainedPanel!=null || ui.editing ||
+        ui.folder!=null || ui.folderClosing || ui.pulling || ui.progress>0f || pager.currentPage>0) { ui.back() }
 }
 
 @Composable
@@ -420,7 +508,7 @@ private fun SearchHost(ui:Session,inset:Offset,cachePages:Boolean) {
     // Library owns the only field while its search is open. Dropping the
     // retention marker also avoids rebuilding Home Search during Library exit.
     var retained by remember(cachePages,ui.libraryQuery) { mutableStateOf(false) }
-    if(cachePages && !retained && !visible && !ui.libraryQuery && LocalWall.current!=null) {
+    if(cachePages && !retained && !visible && !ui.libraryQuery && LocalWallState.current.value!=null) {
         // Pay the one-time text field setup cost on a quiet Home screen.
         // SearchLayer keeps this bar disabled, off-screen and without results.
         // Opening by tap or pull always bypasses the idle wait.
@@ -479,8 +567,8 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
     if (ui.themePreview) {
         Pill(R.string.back_to_themes) { ui.back() }
     } else if (ui.editing) {
-        Row(Modifier.height(48.dp).fillMaxWidth().padding(horizontal=14.dp),
-            horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically) {
+        Row(Modifier.heightIn(min=48.dp).fillMaxWidth().padding(horizontal=14.dp),
+            horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically) {
             val hint by remember(ui) { derivedStateOf {
                 ui.drag?.let { drag ->
                     when {
@@ -498,8 +586,9 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
                     if(ui.model.canUndo) Pill(R.string.undo) { ui.undo() }
                 }
                 Pill(R.string.done) { ui.editing=false }
-            } else Text(stringResource(hint),fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,style=androidx.compose.material3.LocalTextStyle.current.copy(
-                shadow=Shadow(Color.Black,Offset.Zero,9f)))
+            } else Text(stringResource(hint),maxLines=1,overflow=TextOverflow.Ellipsis,
+                fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold,
+                style=androidx.compose.material3.LocalTextStyle.current.copy(shadow=Shadow(Color.Black,Offset.Zero,9f)))
         }
     } else if (ui.undoVisible && ui.model.canUndo) Pill(R.string.undo) { ui.undo() }
     else {
@@ -521,14 +610,20 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
         // A single lens and two separate 48 dp hit targets. Keep Search at the
         // center tap point even while paging or wearing a three-digit percentage.
         val status=LocalControls.current.showStatus
+        val density=LocalDensity.current
+        val paletteState=LocalPaletteState.current
+        val wallState=LocalWallState.current
+        val dense by remember { derivedStateOf { wallState.value?.needsContrast()==true } }
         Box(contentAlignment=Alignment.Center) {
             val count=min(9,pages+1)
-            val accent=LocalPalette.current.accent
-            val searchWidth=max(102,11*count+18).dp
+            val fontScale=density.fontScale
+            val extraWidth=if(fontScale>1.25f) ((fontScale-1.25f)*32f).dp.coerceAtMost(32.dp) else 0.dp
+            val searchWidth=max(102,11*count+18).dp+extraWidth
             val statusWidth=if(status) 80.dp else 0.dp
-            Glass(Modifier.width(searchWidth+statusWidth).height(34.dp),17.dp,dense=wallNeedsContrast()) {}
+            val pillHeight=with(density) { 34.dp.coerceAtLeast(13.sp.toDp()+18.dp) }
+            Glass(Modifier.width(searchWidth+statusWidth).height(pillHeight),pillHeight/2,dense=dense) {}
             Row(verticalAlignment=Alignment.CenterVertically) {
-                Box(Modifier.width(searchWidth).height(48.dp).semantics {
+                Box(Modifier.width(searchWidth).heightIn(min=48.dp).semantics {
                     text=androidx.compose.ui.text.AnnotatedString(action)
                     customActions=buildList {
                         add(CustomAccessibilityAction(library) { ui.go(pages); true })
@@ -540,11 +635,12 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
                     Row(Modifier.padding(horizontal=5.dp).graphicsLayer { alpha=1f-dots.value }.clearAndSetSemantics {},
                         horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically) {
                         Magnifier(13.dp)
-                        Text(action,fontSize=13.sp,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(action,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     }
                     Canvas(Modifier.matchParentSize().graphicsLayer {}) {
                         val opacity=dots.value
                         if(opacity<=0f) return@Canvas
+                        val accent=paletteState.value.accent
                         val position=pager.currentPage+pager.currentPageOffsetFraction
                         val active=activeDot(position,pages+1,count)
                         val step=11.dp.toPx()*(if(layoutDirection==LayoutDirection.Rtl) -1f else 1f)
@@ -562,7 +658,7 @@ private fun Toolbar(ui:Session,pager:PagerState,pages:Int) {
 }
 
 @Composable
-private fun DragLayer(width:Int) {
+private fun DragLayer() {
     val ui=LocalSession.current
     // Only placement follows each pointer sample. Hover, page turning
     // and the icon itself depend on discrete target changes.
@@ -572,8 +668,12 @@ private fun DragLayer(width:Int) {
     val size=76.dp
     val density=LocalDensity.current
     val edge=with(density){ 28.dp.toPx() }
-    val direction by remember(ui,width,edge,ui.rtl) { derivedStateOf {
-        val x=ui.drag?.point?.x ?: return@derivedStateOf 0
+    val origin=remember { mutableStateOf(Offset.Zero) }
+    val layerWidth=remember { mutableIntStateOf(0) }
+    val direction by remember(ui,edge) { derivedStateOf {
+        val width=layerWidth.intValue
+        if(width<=0) return@derivedStateOf 0
+        val x=(ui.drag?.point?.x ?: return@derivedStateOf 0)-origin.value.x
         when {
             x<edge -> -1
             x>width-edge -> 1
@@ -604,8 +704,10 @@ private fun DragLayer(width:Int) {
     }
     val lift=remember { Animatable(.8f) }
     LaunchedEffect(Unit) { lift.animateTo(1f,Design.release) }
-    val origin=remember { mutableStateOf(Offset.Zero) }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin.value=it.positionInRoot() }) {
+    Box(Modifier.fillMaxSize().onGloballyPositioned {
+        origin.value=it.positionInRoot()
+        layerWidth.intValue=it.size.width
+    }) {
         Box(Modifier.offset {
             val h=size.toPx()/2
             val point=ui.drag?.point ?: return@offset IntOffset.Zero
@@ -614,8 +716,5 @@ private fun DragLayer(width:Int) {
     }
 }
 
-@Composable
 // The orange bend in Apex crosses Search even though most of the print is dark.
-private fun wallNeedsContrast() = LocalWall.current?.let {
-    it.bright || it.isPhoto || it.key==Preset.Apex.wall
-}==true
+private fun Wallpaper.needsContrast() = bright || isPhoto || key==Preset.Apex.wall

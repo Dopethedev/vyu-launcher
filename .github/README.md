@@ -4,9 +4,9 @@
 
 Vyu is an offline Android home screen with a floating glass dock, folders, app search and fourteen built-in themes. Open Vyu to try it before choosing it as the default Home app. Long-press empty space and select **Customize** to preview a theme. **Cancel** restores the saved look.
 
-**Private preview 1.10.7** · Android 8.0 and up · `dev.vyu.launcher`
+**Private preview 1.10.8** · Android 8.0 and up · `dev.vyu.launcher`
 
-While you edit Home, Vyu prepares the next Customize panel after dismissal. Dragging updates the lifted shortcut position directly and rechecks the target before grouping. Empty Home rows skip dedicated textures. Leaving Edit releases unrelated theme thumbnails, and pausing Vyu releases hidden search results.
+This release fixes verified architecture, persistence, gesture, accessibility/RTL, security/privacy, and GPU/Compose performance bugs across the launcher. Customize stays retained off-screen across Cancel while in Edit mode (and is disposed when exiting Edit), palette/wallpaper updates read state at draw phase, cold post-install shader warmup trims first-opening frame cost, and Lint passes with zero warnings.
 
 ## Studio
 
@@ -32,25 +32,27 @@ Keep signing credentials, APKs, raw device logs and screen captures out of Git. 
 
 ## Test status
 
-Vyu 1.10.7 passed 44 JVM tests, 55 Android 8 checks and 56 Android 15 checks. The monochrome icon comparison requires Android 13 or later. The Android 15 Library category check passed separately with an overflow tile visible. Lint found zero errors and 14 warnings.
+Vyu 1.10.8 passed 52 JVM tests, 55 Android 8 checks and 56 Android 15 checks (including the Library overflow category check with a temporary catalog). The monochrome icon comparison requires Android 13 or later. Lint found zero errors and zero warnings.
 
 ### Galaxy M32 at 90 Hz
 
-Vyu 1.10.7 ran as a private update on the Galaxy M32 with Android 13. All 24 visible Home and dock positions matched, and Vyu stayed the default Home app.
+Vyu 1.10.8 ran as an in-place private update on the Galaxy M32 with Android 13. All 24 visible Home and dock positions matched, the window protection flag was unchanged, Vyu stayed the default Home app, and zero Vyu crash or ANR events were logged.
 
-| Measurement | 1.10.4 after update | 1.10.4 retest | 1.10.7 after update |
-| --- | ---: | ---: | ---: |
-| Ordinary swipes, first 500 ms of eight gestures | 88.0 FPS | 87.7 FPS | 87.9 FPS |
-| Edit swipes | 87.1 FPS | 86.9 FPS | 88.3 FPS |
-| Customize scrolling | 84.2 FPS | 86.7 FPS | 85.4 FPS |
-| Slowest renderer frame during three Customize reopens | 238 ms | 214 ms | 78 ms |
-| Slowest renderer frame in the first Customize trial | 477 ms | 85 ms | 533 ms |
-| Longest display gap opening Customize after an immediate Edit swipe | 22 ms | 22 ms | 133 ms |
-| Memory 10 seconds after previews, PSS | 188.6 MiB | 187.4 MiB | 182.9 MiB |
+| Measurement | 1.10.4 after update | 1.10.4 retest | 1.10.7 after update | 1.10.8 after update |
+| --- | ---: | ---: | ---: | ---: |
+| Ordinary swipes, first 500 ms of eight gestures | 88.0 FPS | 87.7 FPS | 87.9 FPS | 88.8 FPS |
+| Edit swipes | 87.1 FPS | 86.9 FPS | 88.3 FPS | 89.8 FPS |
+| Customize scrolling | 84.2 FPS | 86.7 FPS | 85.4 FPS | 86.9 FPS |
+| Late renderer frames during Customize scrolling | 56.8% | 60.7% | 45.6% | 16.2% |
+| Slowest renderer frame during three Customize reopens | 238 ms | 214 ms | 78 ms | 46 ms |
+| Slowest display gap across three repeated Cancels | 56 ms | 67 ms | 122 ms | 22 ms |
+| Slowest renderer frame in the first Customize trial | 477 ms | 85 ms | 533 ms | 323 ms |
+| Longest display gap opening Customize after an immediate Edit swipe | 22 ms | 22 ms | 133 ms | 33 ms |
+| Memory 10 seconds after previews, PSS | 188.6 MiB | 187.4 MiB | 182.9 MiB | 189.4 MiB |
 
 Frame rates pool consecutive presentation intervals during each action. They omit the wait before the first presentation. The retest used an already installed copy of 1.10.4. The other columns include the first opening after an update. These are short runs on one phone.
 
-Keep the preview private. Reopening improved, but initial Customize still paused twice for 289 and 278 ms, and early swiping and repeated cancellation had longer gaps. First theme changes can still stutter. The 90 FPS target, sustained RAM savings, battery drain without USB power, long thermal tests and physical 120 Hz behavior remain unverified.
+Keep the preview private. Reopening, repeated cancellation, immediate Edit swipes, scrolling, paging, and Studio theme switches all improved, and all five idle windows recorded zero frames. A single 277 ms cold post-install opening pause remains, quick 0 s openings and `earlyReturn` still pay `premeasureIfIdle` latency, and post-preview memory is slightly higher (+6.5 MiB after 10 s idle; +27.9 MiB after paging in a separate process). Unplugged battery drain, sustained thermal tests and physical 120 Hz hardware remain unverified.
 
 ## Performance checks
 

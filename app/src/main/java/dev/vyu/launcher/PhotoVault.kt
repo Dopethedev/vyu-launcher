@@ -3,6 +3,7 @@ package dev.vyu.launcher
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import java.io.BufferedOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -44,7 +45,7 @@ internal class PhotoVault(private val context: Context) {
                 out.writeInt(MAGIC)
                 out.write(iv)
                 val sink = EncryptingSink(cipher, out)
-                sink.buffered(32 * 1024).use(encode)
+                ZeroingBufferedOutputStream(sink).use(encode)
                 // Explicit finalization propagates errors from the provider.
                 val count = sink.finish()
                 out.flush()
@@ -56,6 +57,17 @@ internal class PhotoVault(private val context: Context) {
             check(temp.renameTo(target))
         } finally {
             temp.delete()
+        }
+    }
+
+    private class ZeroingBufferedOutputStream(out: OutputStream, size: Int = 32 * 1024) :
+        BufferedOutputStream(out, size) {
+        override fun close() {
+            try {
+                super.close()
+            } finally {
+                buf.fill(0)
+            }
         }
     }
 
@@ -98,6 +110,8 @@ internal class PhotoVault(private val context: Context) {
             }
         } catch (_: Exception) {
             null
+        } catch (_: OutOfMemoryError) {
+            null
         }
     }
 
@@ -110,20 +124,37 @@ internal class PhotoVault(private val context: Context) {
             val target = File(directory, name)
             if (!legacy.exists()) return target.isFile
             if (!legacy.isFile || legacy.length() !in 1L..MAX_BYTES) return false
-            if (!target.exists()) publish(name) { out -> legacy.inputStream().use { it.copyTo(out) } }
+            if (!target.exists()) publish(name) { out ->
+                legacy.inputStream().use { input ->
+                    val buffer = ByteArray(8192)
+                    try {
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            if (n > 0) out.write(buffer, 0, n)
+                        }
+                    } finally {
+                        buffer.fill(0)
+                    }
+                }
+            }
             val verified = read(name) ?: return false
             try {
                 val same = legacy.inputStream().use { input ->
                     val chunk = ByteArray(8192)
                     var offset = 0
-                    while (true) {
-                        val n = input.read(chunk)
-                        if (n < 0) break
-                        if (n == 0 || n > verified.size - offset) return false
-                        for (i in 0 until n) if (chunk[i] != verified[offset + i]) return false
-                        offset += n
+                    try {
+                        while (true) {
+                            val n = input.read(chunk)
+                            if (n < 0) break
+                            if (n == 0 || n > verified.size - offset) return false
+                            for (i in 0 until n) if (chunk[i] != verified[offset + i]) return false
+                            offset += n
+                        }
+                        offset == verified.size
+                    } finally {
+                        chunk.fill(0)
                     }
-                    offset == verified.size
                 }
                 same && legacy.delete()
             } finally {

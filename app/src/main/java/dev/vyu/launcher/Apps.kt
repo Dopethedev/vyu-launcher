@@ -7,6 +7,9 @@ import android.content.pm.LauncherApps
 import android.graphics.*
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.os.*
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.get
 import android.util.LruCache
 import android.widget.Toast
@@ -20,7 +23,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class App(val id: String, val label: String, val category: Int, val component: ComponentName, val version: String)
-data class Artwork(val full: Bitmap, val mono: Bitmap?, val tones: IconTones? = null)
+data class Artwork(val full: Bitmap, val mono: Bitmap?, val tones: IconTones? = null) {
+    val fullImage: ImageBitmap by lazy(LazyThreadSafetyMode.NONE) { full.asImageBitmap() }
+    val monoImage: ImageBitmap? by lazy(LazyThreadSafetyMode.NONE) { mono?.asImageBitmap() }
+}
 data class IconTones(val plate: Int, val ink: Int)
 
 // When the app lacks a monochrome layer, separate a simple plate and foreground
@@ -98,7 +104,7 @@ class Apps(val context: Context) {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg)
             for (item in pm.queryIntentActivities(intent,0)) {
                 val info = item.activityInfo
-                if (!info.exported || info.packageName == context.packageName || !info.enabled) continue
+                if (!info.exported || info.packageName == context.packageName) continue
                 val name = ComponentName(info.packageName,info.name)
                 val generation = synchronized(generations) { generations[info.packageName] ?: 0L }
                 val label = runCatching { item.loadLabel(pm).toString() }.getOrDefault(info.packageName)
@@ -120,7 +126,7 @@ class Apps(val context: Context) {
     private fun decode(app: App): Artwork? = runCatching {
             val icon = pm.getActivityIcon(app.component)
             val size = (context.resources.displayMetrics.density * 68).toInt().coerceIn(96,216)
-            fun bitmap() = Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888)
+            fun bitmap() = createBitmap(size,size)
             val result = bitmap()
             val canvas = Canvas(result)
             var mono: Bitmap? = null

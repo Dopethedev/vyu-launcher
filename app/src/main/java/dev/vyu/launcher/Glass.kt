@@ -44,83 +44,101 @@ object Design {
 }
 val LocalGlassOpacity=compositionLocalOf { Look().opacity/100f }
 val LocalWall=compositionLocalOf<Wallpaper?> { null }
+internal val LocalWallState=staticCompositionLocalOf<State<Wallpaper?>> { mutableStateOf(null) }
+internal val LocalGlassOpacityState=staticCompositionLocalOf<State<Float>> { mutableFloatStateOf(Look().opacity/100f) }
 // Avoid invalidating every cell when only the palette or glass slider changes.
 internal data class Controls(val large:Boolean,val showStatus:Boolean,val chargeAnimation:Boolean,val hideBeforeTyping:Boolean)
 internal val LocalControls=compositionLocalOf { Controls(false,true,true,false) }
 internal val LocalReducedGlass=compositionLocalOf { false }
+internal val LocalReducedGlassState=staticCompositionLocalOf<State<Boolean>> { mutableStateOf(false) }
 val LocalApps=staticCompositionLocalOf<Apps> { error("No catalog") }
 val LocalInventory=compositionLocalOf<Map<String,App>> { emptyMap() }
+
+private const val LENS_SHADER = """
+uniform shader backdrop;
+uniform shader detail;
+uniform float2 factor;
+uniform float2 sharpFactor;
+uniform float2 origin;
+uniform float zoom;
+uniform float2 halfSize;
+uniform float radius;
+uniform float2 touch;
+uniform float strength;
+uniform float clarity;
+uniform float shadeScale;
+half4 main(float2 xy) {
+    float2 p=xy-halfSize;
+    float2 q=abs(p)-halfSize+radius;
+    float2 world=origin+xy*zoom;
+    // The flat interior of a dense sheet has no refraction, sharp
+    // sample or edge lighting. Skip the rim math outside touch feedback.
+    if (clarity<=0.01 && strength==0.0 && max(q.x,q.y)<=0.0 && radius>=1.0) {
+        return half4(backdrop.eval(world*factor).rgb,1.0);
+    }
+    float2 n=max(q,float2(0.0));
+    float len=length(n);
+    float depth=radius-len-min(max(q.x,q.y),0.0);
+    float2 normal=sign(p)*n/max(len,0.001);
+    float band=min(radius*0.74, min(halfSize.x,halfSize.y)*0.45);
+    band=clamp(band,1.0,46.0);
+    float edge=1.0-smoothstep(0.0,band,depth);
+    float2 warped=world-normal*(edge*edge*band*zoom*1.25);
+    half3 col=backdrop.eval(warped*factor).rgb;
+    if (clarity>0.01) {
+        half3 fine=detail.eval(warped*sharpFactor).rgb;
+        // Undo the baked shade only where glass uses sharp detail.
+        // Avoid retaining a second full-size photo for this sample.
+        if (shadeScale>0.0) {
+            float y=clamp(warped.y*shadeScale,0.0,1.0);
+            float transmission=125.0 + 92.0*y - 122.0*max(y-0.5,0.0);
+            fine=clamp(fine*(255.0/transmission),0.0,1.0);
+        }
+        col=mix(col,fine,clarity*(0.24+edge*0.59));
+    }
+    float key=dot(normal,float2(-0.55,-0.835));
+    float light=max(key,0.0)+0.64*max(-key,0.0);
+    float gleam=light*light;
+    float bounce=1.0-smoothstep(0.0,0.36,abs(edge-0.66));
+    float finger=strength*(1.0-smoothstep(0.0,min(halfSize.y*2.5,330.0),length(xy-touch)));
+    col*=1.0-0.13*bounce;
+    col+=half3(0.90,0.965,1.0)*(edge*edge*(0.042+0.23*gleam)+finger*(0.055+edge*0.27));
+    return half4(col,1.0);
+}
+"""
 
 // The shader is created once per prepared wallpaper, on the wallpaper worker.
 // Coordinates passed to it are relative to this surface, including during a folder zoom.
 @RequiresApi(33)
 class Lens(bitmap: Bitmap,detail:Bitmap,w:Int,h:Int,shaded:Boolean) {
-    private val shader=RuntimeShader("""
-        uniform shader backdrop;
-        uniform shader detail;
-        uniform float2 factor;
-        uniform float2 sharpFactor;
-        uniform float2 origin;
-        uniform float zoom;
-        uniform float2 halfSize;
-        uniform float radius;
-        uniform float2 touch;
-        uniform float strength;
-        uniform float clarity;
-        uniform float shadeScale;
-        half4 main(float2 xy) {
-            float2 p=xy-halfSize;
-            float2 q=abs(p)-halfSize+radius;
-            float2 world=origin+xy*zoom;
-            // The flat interior of a dense sheet has no refraction, sharp
-            // sample or edge lighting. Skip the rim math outside touch feedback.
-            if (clarity<=0.01 && strength==0.0 && max(q.x,q.y)<=0.0 && radius>=1.0) {
-                return half4(backdrop.eval(world*factor).rgb,1.0);
-            }
-            float2 n=max(q,float2(0.0));
-            float len=length(n);
-            float depth=radius-len-min(max(q.x,q.y),0.0);
-            float2 normal=sign(p)*n/max(len,0.001);
-            float band=min(radius*0.74, min(halfSize.x,halfSize.y)*0.45);
-            band=clamp(band,1.0,46.0);
-            float edge=1.0-smoothstep(0.0,band,depth);
-            float2 warped=world-normal*(edge*edge*band*zoom*1.25);
-            half3 col=backdrop.eval(warped*factor).rgb;
-            if (clarity>0.01) {
-                half3 fine=detail.eval(warped*sharpFactor).rgb;
-                // Undo the baked shade only where glass uses sharp detail.
-                // Avoid retaining a second full-size photo for this sample.
-                if (shadeScale>0.0) {
-                    float y=clamp(warped.y*shadeScale,0.0,1.0);
-                    float transmission=125.0 + 92.0*y - 122.0*max(y-0.5,0.0);
-                    fine=clamp(fine*(255.0/transmission),0.0,1.0);
-                }
-                col=mix(col,fine,clarity*(0.24+edge*0.59));
-            }
-            float key=dot(normal,float2(-0.55,-0.835));
-            float light=max(key,0.0)+0.64*max(-key,0.0);
-            float gleam=light*light;
-            float bounce=1.0-smoothstep(0.0,0.36,abs(edge-0.66));
-            float finger=strength*(1.0-smoothstep(0.0,min(halfSize.y*2.5,330.0),length(xy-touch)));
-            col*=1.0-0.13*bounce;
-            col+=half3(0.90,0.965,1.0)*(edge*edge*(0.042+0.23*gleam)+finger*(0.055+edge*0.27));
-            return half4(col,1.0);
-        }
-    """.trimIndent())
+    private val backdrop=BitmapShader(bitmap,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply {
+        setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+    }
+    private val detailShader=BitmapShader(detail,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply {
+        setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
+    }
+    private val shadeScale:Float
+    private val factorX:Float
+    private val factorY:Float
+    private val sharpFactorX:Float
+    private val sharpFactorY:Float
+    private val shader=RuntimeShader(LENS_SHADER)
     private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
     init {
-        fun input(name:String,b:Bitmap) {
-            shader.setInputShader(name,BitmapShader(b,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).apply {
-                setFilterMode(BitmapShader.FILTER_MODE_LINEAR)
-            })
-        }
-        input("backdrop",bitmap)
-        input("detail",detail)
-        shader.setFloatUniform("shadeScale",if(shaded) 1f/h else 0f)
-        shader.setFloatUniform("factor",bitmap.width.toFloat()/w,bitmap.height.toFloat()/h)
-        shader.setFloatUniform("sharpFactor",detail.width.toFloat()/w,detail.height.toFloat()/h)
+        require(w>0 && h>0)
+        shadeScale=if(shaded) 1f/h else 0f
+        factorX=bitmap.width.toFloat()/w
+        factorY=bitmap.height.toFloat()/h
+        sharpFactorX=detail.width.toFloat()/w
+        sharpFactorY=detail.height.toFloat()/h
+        shader.setInputShader("backdrop",backdrop)
+        shader.setInputShader("detail",detailShader)
+        shader.setFloatUniform("shadeScale",shadeScale)
+        shader.setFloatUniform("factor",factorX,factorY)
+        shader.setFloatUniform("sharpFactor",sharpFactorX,sharpFactorY)
     }
     fun draw(scope:DrawScope,origin:Offset,zoom:Float,r:Float,touch:Offset,strength:Float,clarity:Float) = with(scope) {
+        if(size.width<=0f || size.height<=0f) return
         shader.setFloatUniform("origin",origin.x,origin.y)
         shader.setFloatUniform("zoom",zoom)
         shader.setFloatUniform("halfSize",size.width/2,size.height/2)
@@ -134,11 +152,35 @@ class Lens(bitmap: Bitmap,detail:Bitmap,w:Int,h:Int,shaded:Boolean) {
         // Koi folder to the sheet. Radius still drives the optical profile.
         drawIntoCanvas { it.nativeCanvas.drawRect(0f,0f,size.width,size.height,paint) }
     }
+    internal fun warmUp(canvas:android.graphics.Canvas,w:Float,h:Float) {
+        if(w<=0f || h<=0f) return
+        val warm=RuntimeShader(LENS_SHADER)
+        warm.setInputShader("backdrop",backdrop)
+        warm.setInputShader("detail",detailShader)
+        warm.setFloatUniform("shadeScale",shadeScale)
+        warm.setFloatUniform("factor",factorX,factorY)
+        warm.setFloatUniform("sharpFactor",sharpFactorX,sharpFactorY)
+        warm.setFloatUniform("origin",0f,0f)
+        warm.setFloatUniform("zoom",1f)
+        warm.setFloatUniform("halfSize",w/2f,h/2f)
+        warm.setFloatUniform("radius",min(w,h)*.25f)
+        warm.setFloatUniform("touch",w/2f,h/2f)
+        val warmPaint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader=warm }
+        warm.setFloatUniform("strength",0f)
+        warm.setFloatUniform("clarity",0f)
+        canvas.drawRect(0f,0f,w,h,warmPaint)
+        warm.setFloatUniform("strength",.5f)
+        warm.setFloatUniform("clarity",.7f)
+        canvas.drawRect(0f,0f,w,h,warmPaint)
+    }
 }
 
 // A moving page carries its glass with it. Sample in page coordinates
 // so a horizontal slide can reuse the rendered layer. Keep vertical scrolling live.
-class GlassPlane(val inset:Offset) { var root:LayoutCoordinates?=null }
+class GlassPlane(val inset:Offset) {
+    var root:LayoutCoordinates?=null
+    var frozen:Boolean=false
+}
 val LocalPlane=staticCompositionLocalOf<GlassPlane?> { null }
 
 val LocalViewport=staticCompositionLocalOf { IntSize.Zero }
@@ -150,24 +192,28 @@ fun Glass(
 ) {
     val cacheSurface=sheetAnchor!=null
     val plane=LocalPlane.current
-    val ui=LocalSession.current
-    val wall=LocalWall.current
+    val wallState=LocalWallState.current
     val viewport=LocalViewport.current
-    val reduced=LocalReducedGlass.current
-    val palette=LocalPalette.current
-    val opacity=LocalGlassOpacity.current
+    val reducedState=LocalReducedGlassState.current
+    val paletteState=LocalPaletteState.current
+    val opacityState=LocalGlassOpacityState.current
     val outline=remember(radius) { RoundedCornerShape(radius) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var touch by remember { mutableStateOf(Offset.Zero) }
     var pressed by remember { mutableStateOf(false) }
     val strength=animateFloatAsState(if(pressed) 1f else 0f, spring(.84f,410f),label="highlight")
-    val soft=remember(wall){ wall?.soft?.asImageBitmap() }
-    var failed by remember(wall) { mutableStateOf(false) }
-    val placed=if(cacheSurface || transform!=null) modifier else modifier.onGloballyPositioned {
-        if(plane==null || ui.cuePage<0 || origin==Offset.Zero) {
-            val parent=plane?.root
-            origin=if(plane!=null && parent!=null && parent.isAttached)
-                parent.localPositionOf(it,Offset.Zero)+plane.inset else it.localToRoot(Offset.Zero)
+    val shaderFailed=remember { arrayOfNulls<Lens>(1) }
+    val placed=when {
+        cacheSurface || transform!=null -> modifier
+        plane!=null -> modifier.onPlaced {
+            if(!plane.frozen || origin==Offset.Zero) {
+                val parent=plane.root
+                origin=if(parent!=null && parent.isAttached)
+                    parent.localPositionOf(it,Offset.Zero)+plane.inset else it.localToRoot(Offset.Zero)
+            }
+        }
+        else -> modifier.onGloballyPositioned {
+            origin=it.localToRoot(Offset.Zero)
         }
     }
     val surface=placed
@@ -177,9 +223,10 @@ fun Glass(
             shape=if(radiusScale==null) clipShape ?: outline else RoundedCornerShape(radius*radiusScale())
         }
         // The node also shields empty areas of the sheet from outside taps.
-        .then(if (!interactive) Modifier else Modifier.pointerInput(reduced,plane,cacheSurface) {
-            if (!reduced && !cacheSurface) awaitEachGesture {
+        .then(if (!interactive) Modifier else Modifier.pointerInput(plane,cacheSurface) {
+            if (!cacheSurface) awaitEachGesture {
                 val down=awaitFirstDown(false,PointerEventPass.Initial)
+                if(reducedState.value) return@awaitEachGesture
                 // Don't dirty the entire cached page to follow a swipe across
                 // one glass tile. Only the decorative glint waits for touch slop.
                 // Input continues immediately to the pager and click handlers.
@@ -187,58 +234,69 @@ fun Glass(
                     val moved=withTimeoutOrNull(85L) {
                         do {
                             val e=awaitPointerEvent(PointerEventPass.Initial)
-                            val p=e.changes.first()
-                            if(p.id!=down.id || !p.pressed ||
+                            val p=e.changes.firstOrNull { it.id==down.id } ?: break
+                            if(!p.pressed ||
                                 (p.position-down.position).getDistance()>viewConfiguration.touchSlop) break
                         } while(true)
                         true
                     }
-                    if(moved==true) return@awaitEachGesture
+                    if(moved==true || reducedState.value) return@awaitEachGesture
                 }
                 touch=down.position
                 pressed=true
                 try {
                     do {
                         val e=awaitPointerEvent(PointerEventPass.Initial)
-                        val point=e.changes.first().position
+                        val p=e.changes.firstOrNull { it.id==down.id } ?: break
+                        val point=p.position
                         if(plane!=null && (point-down.position).getDistance()>viewConfiguration.touchSlop) break
                         touch=point
-                    } while(e.changes.any { it.pressed })
+                    } while(p.pressed && !reducedState.value)
                 } finally { pressed=false }
             }
         })
     val backing=Modifier.drawWithCache {
-        val baseRadius=min(radius.toPx(),size.minDimension/2)
+        val maxR=(kotlin.math.floor(size.minDimension)*.5f - 1f/16f).coerceAtLeast(0f)
+        val baseRadius=min(radius.toPx(),maxR)
         val rim=Brush.linearGradient(0f to Color.White.copy(.93f),.27f to Color.White.copy(.45f),
             .57f to Color.White.copy(.12f),.87f to Color.White.copy(.48f),1f to Color.White.copy(.72f))
-        val tint=Brush.verticalGradient(0f to Color.White.copy(.22f),.18f to Color.White.copy(.085f),
-            .65f to Color.White.copy(.035f),1f to palette.accent.copy(.155f))
         val stroke=Stroke(Design.rim.dp.toPx()*2)
-        val shade=when {
-            reduced -> .92f
-            palette==Preset.Koi && dense -> .84f+.10f*opacity
-            dense -> .56f+.35f*opacity
-            palette==Preset.Koi -> .67f+.21f*opacity
-            wall?.bright==true -> .27f+.48f*opacity
-            else -> .025f+.56f*opacity
-        }
+        var lastAccent=Color.Unspecified
+        var cachedTint:Brush?=null
         onDrawBehind {
+            val wall=wallState.value
+            val palette=paletteState.value
+            val opacity=opacityState.value
+            val reduced=reducedState.value
+            val tint=if(palette.accent==lastAccent && cachedTint!=null) cachedTint!! else {
+                lastAccent=palette.accent
+                Brush.verticalGradient(0f to Color.White.copy(.22f),.18f to Color.White.copy(.085f),
+                    .65f to Color.White.copy(.035f),1f to palette.accent.copy(.155f)).also { cachedTint=it }
+            }
+            val shade=when {
+                reduced -> .92f
+                palette==Preset.Koi && dense -> .84f+.10f*opacity
+                dense -> .56f+.35f*opacity
+                palette==Preset.Koi -> .67f+.21f*opacity
+                wall?.bright==true -> .27f+.48f*opacity
+                else -> .025f+.56f*opacity
+            }
             val lens=wall?.lens
-            val r=baseRadius*(radiusScale?.invoke() ?: 1f)
+            val r=if(radiusScale==null) baseRadius else min(baseRadius*radiusScale(),maxR)
             val bounds=transform?.invoke()
-            val zoom=if(bounds==null || size.width<=0f) 1f else (bounds.width/size.width).coerceAtLeast(.01f)
+            val zoom=if(bounds==null || size.width<=0f) 1f else (bounds.width/size.width).coerceAtLeast(.05f)
             // The lens travels with the sheet. Sample its final resting region
             // once, independent of the animated translation.
             val start=if(sheetAnchor!=null) sheetAnchor()-Offset(size.width/2,size.height+10.dp.toPx())
                 else bounds?.topLeft ?: origin
-            val shaderOk=if(!failed && !reduced && Build.VERSION.SDK_INT>=33 && lens!=null) {
+            val shaderOk=if(!reduced && Build.VERSION.SDK_INT>=33 && lens!=null && shaderFailed[0]!==lens) {
                 try {
                     lens.draw(this,start,zoom,r,touch,strength.value,if(dense)0f else 1f-opacity)
                     true
-                } catch (_:RuntimeException) { failed=true; false }
+                } catch (_:RuntimeException) { shaderFailed[0]=lens; false }
             } else false
-            if (!shaderOk && soft!=null) {
-                drawImage(soft,dstOffset=(-start/zoom).round(),dstSize=IntSize(
+            if (!shaderOk && wall!=null && viewport.width>0 && viewport.height>0) {
+                drawImage(wall.softBitmap,dstOffset=(-start/zoom).round(),dstSize=IntSize(
                     (viewport.width/zoom).toInt(),(viewport.height/zoom).toInt()))
             }
             drawRect(palette.shade.copy(shade))

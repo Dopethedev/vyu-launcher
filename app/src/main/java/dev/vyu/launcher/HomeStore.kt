@@ -75,7 +75,7 @@ internal class HomeStore(directory: File) {
             data.flush()
             require(data.size() <= MAX_LAYOUT_BYTES)
             file.finishWrite(stream)
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
             file.failWrite(stream)
             throw error
         }

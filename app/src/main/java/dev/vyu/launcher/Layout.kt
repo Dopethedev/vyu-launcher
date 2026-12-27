@@ -105,7 +105,8 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
         val nested = parent.id != id
         val item = if (nested) Tile(id) else parent
         val target = this[to]
-        if (group && target != null && !item.folder && id != CLOCK && target.id != CLOCK) {
+        if (group && target != null && !item.folder && !id.startsWith("#") &&
+            (target.folder || !target.id.startsWith("#"))) {
             val folder = if (target.folder) target.copy(children=target.children + id)
             else Tile("#" + UUID.randomUUID(), name, listOf(target.id,id))
             return remove(id).put(to,folder)
@@ -125,7 +126,7 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
     }
     fun encode(out: DataOutputStream) = with(out) {
         // Keep the previous format for every layout that does not use a Studio finish.
-        val studio = look.iconSet.isNotEmpty()
+        val studio = look.plate != null
         writeInt(if (studio) LAYOUT_VERSION else 5)
         writeInt(slots.size)
         for (tile in slots) {
@@ -167,7 +168,7 @@ data class Layout(val slots: List<Tile?>, val look: Look = Look()) {
                     checkId(id)
                     val title = readUTF().also { require(it.length <= 256) }
                     val count = readInt()
-                    require(count in 0..remaining && (count == 0 || id.startsWith("#") && id != CLOCK))
+                    require(count in 0..remaining && if (count == 0) (id == CLOCK || !id.startsWith("#")) else (id.startsWith("#") && id != CLOCK))
                     remaining -= count
                     Tile(id,title,List(count) {
                         readUTF().also { child ->

@@ -10,10 +10,10 @@
     <string name="photo_details">Vyu keeps selected wallpapers and recent copies for Undo. Canceled previews are discarded. No gallery access or cloud upload.</string>
     <string name="clear_private">Delete wallpaper copies</string>
     <string name="clear_confirm">Delete Vyu’s copies?</string>
-    <string name="clear_description">This removes Vyu’s saved photo wallpapers, including Undo copies. A photo in use will switch to Tide. Your original photos and Samsung wallpaper stay unchanged. This can’t be undone.</string>
+    <string name="clear_description">This removes Vyu’s saved photo wallpapers, including Undo copies. A photo in use will switch to Tide. Your original photos and system wallpaper stay unchanged. This can’t be undone.</string>
     <string name="delete_local">Delete copies</string>
     <string name="removed_private">Wallpaper copies removed from Vyu</string>
-    <string name="photo_failed">Couldn’t open the saved wallpaper securely. Try selecting it again.</string>
+    <string name="photo_failed">Couldn’t open the saved wallpaper securely. Delete Vyu’s wallpaper copies in Privacy and controls, then choose a photo again.</string>
     <string name="remove_failed">Vyu couldn’t remove all copies. Check storage and try again.</string>
     <string name="no_cleanup">Recovery mode protects existing files. Deletion is unavailable until the layout can be read.</string>
     <string name="hide_before_typing">Show results only after typing</string>
@@ -21,7 +21,7 @@
     <string name="drag_only_editing">Move only in edit mode</string>
     <string name="drag_only_hint">Long-press a shortcut to open its menu. Choose Edit Home Screen before dragging.</string>
     <string name="access_info">Vyu reads the Wi-Fi connection state for its indicator. It has no internet, location, contacts or photo library permission.</string>
-    <string name="secure_failed">Some wallpaper copies need attention. Choose a photo again or remove Vyu’s copies.</string>
+    <string name="secure_failed">Some wallpaper copies need attention. Delete Vyu’s copies before choosing a photo again.</string>
     <plurals name="copies_count">
         <item quantity="one">%1$d local copy</item>
         <item quantity="other">%1$d local copies</item>

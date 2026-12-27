@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withTranslation
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -52,7 +53,11 @@ internal fun orbit(c: Canvas) {
     val top = cy - r
     val clouds = orbitClouds(w, h - top, cx, r, unit)
     paint.shader = null
-    c.drawBitmap(clouds, null, RectF(0f, top, w, h), paint)
+    try {
+        c.drawBitmap(clouds, null, RectF(0f, top, w, h), paint)
+    } finally {
+        clouds.recycle()
+    }
     paint.shader = LinearGradient(0f, sy, w, sy, palette("EC020719","BA071434","4C072454",
         "00072454","5304112C"), floatArrayOf(0f,.17f,.42f,.68f,1f), clamp)
     c.drawRect(0f, 0f, w, h, paint)
@@ -79,12 +84,11 @@ internal fun orbit(c: Canvas) {
     glow(sx, sy, unit * .42f, 0x8624dcfa.toInt())
     glow(sx, sy, unit * .125f, 0xdeadfaff.toInt())
     glow(sx, sy, unit * .046f, 0xffffffff.toInt())
-    c.save()
-    c.translate(sx, sy)
-    c.rotate(atan((sx - cx) / dy) * 57.29578f)
-    c.scale(1f, .09f)
-    glow(0f, 0f, unit * .28f, 0xedffffff.toInt())
-    c.restore()
+    c.withTranslation(sx, sy) {
+        rotate(atan((sx - cx) / dy) * 57.29578f)
+        scale(1f, .09f)
+        glow(0f, 0f, unit * .28f, 0xedffffff.toInt())
+    }
 }
 
 // A small projected noise field gives the cloud banks foreshortening. The

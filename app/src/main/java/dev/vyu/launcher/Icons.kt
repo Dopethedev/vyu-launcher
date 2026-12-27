@@ -32,13 +32,15 @@ internal fun printFor(wall:String)=when {
     else -> Print.Regular
 }
 internal val LocalPrint=compositionLocalOf { Print.Regular }
+internal val LocalPrintState=staticCompositionLocalOf<State<Print>> { mutableStateOf(Print.Regular) }
 internal val LocalPlate=compositionLocalOf<Plate?> { null }
+internal val LocalPlateState=staticCompositionLocalOf<State<Plate?>> { mutableStateOf(null) }
 // Exact half-width corners can select a different clip program on the M32.
 // Keep the same round-rect path as the other Studio presets. The inset is a
 // fraction of a physical pixel, independent of density or miniature size.
 private val discOutline=RoundedCornerShape(object:CornerSize {
     override fun toPx(shapeSize:Size,density:Density) =
-        (shapeSize.minDimension*.5f - 1f/16f).coerceAtLeast(0f)
+        (kotlin.math.floor(shapeSize.minDimension)*.5f - 1f/16f).coerceAtLeast(0f)
 })
 internal val Plate.shape get()=if(radius==50) discOutline else RoundedCornerShape(radius)
 
@@ -54,11 +56,24 @@ private val mask=GenericShape { s,_ ->
     close()
 }
 
+private val iconBorder=Brush.verticalGradient(listOf(
+    Color.White.copy(.56f),Color.White.copy(.06f),Color.Black.copy(.13f)
+))
+private val iconLight=Brush.linearGradient(
+    0f to Color.White.copy(.52f),.28f to Color.White.copy(.08f),
+    .65f to Color.Transparent,1f to Color.White.copy(.28f)
+)
+private val iconShine=Brush.linearGradient(
+    0f to Color.White.copy(.95f),.42f to Color.White.copy(.12f),
+    .66f to Color.White.copy(.04f),1f to Color.White.copy(.82f)
+)
+
 @Composable
 fun PressHint(ui:Session) {
-    val shape=LocalPlate.current?.shape ?: mask
+    val plateState=LocalPlateState.current
     Spacer(Modifier.fillMaxSize().graphicsLayer {}.drawWithCache {
         val bounds=ui.pressHint
+        val shape=plateState.value?.shape ?: mask
         val outline=bounds?.let { shape.createOutline(it.size,layoutDirection,this) }
         onDrawBehind {
             if(bounds!=null && outline!=null) translate(bounds.left,bounds.top) {
@@ -70,8 +85,9 @@ fun PressHint(ui:Session) {
 
 @Composable
 fun Magnifier(size:Dp) {
-    val ink=LocalPalette.current.accent
+    val paletteState=LocalPaletteState.current
     Canvas(Modifier.size(size)) {
+        val ink=paletteState.value.accent
         val w=this.size.width
         drawCircle(ink,w*.31f,Offset(w*.4f,w*.4f),style=Stroke(w*.12f))
         drawLine(ink,Offset(w*.63f,w*.63f),Offset(w*.93f,w*.93f),w*.14f,StrokeCap.Round)
@@ -155,8 +171,11 @@ internal fun ArtworkIcon(app:App?,size:Dp,preview:Look) = ArtworkIcon(app,size,r
 @Composable
 private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
     val catalog=LocalApps.current
-    var art by remember(app,catalog) { mutableStateOf(app?.let(catalog::cached)) }
-    if(art==null && app!=null) LaunchedEffect(app,catalog) { art=catalog.icon(app) }
+    val art=remember(app,catalog) { mutableStateOf(app?.let(catalog::cached)) }
+    val needsLoad=remember(app,catalog) { art.value==null && app!=null }
+    if(needsLoad && app!=null) LaunchedEffect(app,catalog) {
+        if(art.value==null) art.value=catalog.icon(app)
+    }
     // A miniature is only 14–24 dp. Use the hardware round-rect path there
     // instead of a separate Bézier clip and border for every child in a folder.
     // Changing Studio ink should update the existing clip and drawing, not
@@ -166,9 +185,6 @@ private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
         clip=true
         shape=finish.value.plateShape ?: standardShape
     }.drawWithCache {
-        val artwork=art
-        val full=artwork?.full?.asImageBitmap()
-        val mono=artwork?.mono?.asImageBitmap()
         val side=size.minDimension.toInt()
         val target=IntSize(side,side)
         val start=IntOffset((size.width.toInt()-side)/2,(size.height.toInt()-side)/2)
@@ -178,27 +194,22 @@ private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
         // Modifier.border otherwise rasterizes another mask per miniature.
         val frame=Stroke(kotlin.math.ceil(.65.dp.toPx())*2)
         val rim=Stroke(kotlin.math.ceil(1.dp.toPx())*2)
-        val border=Brush.verticalGradient(listOf(Color.White.copy(.56f),
-            Color.White.copy(.06f),Color.Black.copy(.13f)))
-        val light=Brush.linearGradient(0f to Color.White.copy(.52f),
-            .28f to Color.White.copy(.08f),.65f to Color.Transparent,1f to Color.White.copy(.28f))
-        val shine=Brush.linearGradient(0f to Color.White.copy(.95f),.42f to Color.White.copy(.12f),
-            .66f to Color.White.copy(.04f),1f to Color.White.copy(.82f))
         onDrawBehind {
-            if(artwork==null || full==null) drawRect(Color.White.copy(.13f))
+            val artwork=art.value
+            if(artwork==null) drawRect(Color.White.copy(.13f))
             else {
                 val paint=finish.value
                 if(paint.base.alpha<1f) drawRect(Color.White.copy(.13f))
                 if(paint.style!=Finish.Default) drawRect(paint.base)
                 if(paint.style==Finish.Clear) {
                     drawRect(paint.glass)
-                    drawRect(light)
+                    drawRect(iconLight)
                 }
-                val bitmap=if(paint.style!=Finish.Default && mono!=null) mono else full
+                val bitmap=if(paint.style!=Finish.Default) artwork.monoImage ?: artwork.fullImage else artwork.fullImage
                 drawImage(bitmap,dstOffset=start,dstSize=target,colorFilter=paint.filter(artwork))
-                if(paint.rim) drawOutline(outline,shine,style=rim)
+                if(paint.rim) drawOutline(outline,iconShine,style=rim)
             }
-            if(!finish.value.matte) drawOutline(outline,border,style=frame)
+            if(!finish.value.matte) drawOutline(outline,iconBorder,style=frame)
         }
     }) {
         if(app==null) Text("?",Modifier.align(Alignment.Center),fontWeight=FontWeight.Bold)
@@ -210,21 +221,24 @@ fun Face(tile:Tile,size:Dp) {
     val catalog=LocalInventory.current
     when {
         tile.id==CLOCK -> ClockFace(size)
-        tile.folder -> Glass(Modifier.size(size),size*((LocalPlate.current?.radius ?: 29)/100f),
-            clipShape=if(LocalPlate.current?.radius==50) discOutline else null) {
-            val count = tile.children.size
-            val compact = count <= 4
-            val columns = if (compact) 2 else 3
-            val rows = if (!compact) 3 else (count + 1) / 2
-            val gap = size * if (compact) .055f else .037f
-            val mini = size * if (compact) .35f else .23f
-            Column(Modifier.align(Alignment.Center), verticalArrangement=Arrangement.spacedBy(gap),
-                horizontalAlignment=Alignment.CenterHorizontally) {
-                repeat(rows) { y ->
-                    Row(horizontalArrangement=Arrangement.spacedBy(gap)) {
-                        repeat(if (count == 1) 1 else columns) { x ->
-                            val id = tile.children.getOrNull(y * columns + x)
-                            if (id == null) Spacer(Modifier.size(mini)) else ArtworkIcon(catalog[id],mini)
+        tile.folder -> {
+            val plate=LocalPlateState.current.value
+            Glass(Modifier.size(size),size*((plate?.radius ?: 29)/100f),
+                clipShape=if(plate?.radius==50) discOutline else null) {
+                val count = tile.children.size
+                val compact = count <= 4
+                val columns = if (compact) 2 else 3
+                val rows = if (!compact) 3 else (count + 1) / 2
+                val gap = size * if (compact) .055f else .037f
+                val mini = size * if (compact) .35f else .23f
+                Column(Modifier.align(Alignment.Center), verticalArrangement=Arrangement.spacedBy(gap),
+                    horizontalAlignment=Alignment.CenterHorizontally) {
+                    repeat(rows) { y ->
+                        Row(horizontalArrangement=Arrangement.spacedBy(gap)) {
+                            repeat(if (count == 1) 1 else columns) { x ->
+                                val id = tile.children.getOrNull(y * columns + x)
+                                if (id == null) Spacer(Modifier.size(mini)) else ArtworkIcon(catalog[id],mini)
+                            }
                         }
                     }
                 }
@@ -247,15 +261,19 @@ private fun ClockFace(size:Dp) {
     val date=DateFormat.format("EEE d",now).toString()
     Glass(Modifier.size(size).semantics { contentDescription="$time, $date" },size*.3f,true) {
         Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
-            Text(date,fontSize=10.sp,color=LocalPalette.current.accent,maxLines=1)
+            Text(date,fontSize=10.sp,color=LocalPaletteState.current.value.accent,maxLines=1)
             Text(time,fontSize=if(time.length>5)11.sp else 15.sp,fontWeight=FontWeight.Bold,maxLines=1,
-                autoSize=androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize=7.sp,maxFontSize=15.sp))
+                autoSize=androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize=7.sp,maxFontSize=15.sp,stepSize=1.sp))
         }
     }
 }
 
 @Composable
-fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean=false,reveal:State<Float>?=null,compactPreview:Boolean=false) {
+fun Cell(
+    slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean=false,
+    reveal:State<Float>?=null,compactPreview:Boolean=false,
+    pager:androidx.compose.foundation.pager.PagerState=LocalSession.current.pager
+) {
     val ui=LocalSession.current
     val look=LocalControls.current
     val anchor=remember { IconAnchor() }
@@ -291,13 +309,13 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
         val menu=stringResource(R.string.more)
         val edit=stringResource(R.string.edit)
         val move=stringResource(R.string.move)
-        val open={ ui.open(tile,anchor.bounds) }
+        val open={ ui.open(tile,anchor.bounds,anchor.rootBounds) }
         BoxWithConstraints(base.semantics(mergeDescendants=true) {
             contentDescription=title
             customActions=listOf(CustomAccessibilityAction(menu) { ui.popup(tile.id); true },
                 CustomAccessibilityAction(edit) { ui.editing=true; true },
                 CustomAccessibilityAction(move) { ui.menuId=tile.id; ui.panel=Panel.Move; true })
-        }.settlingTap(ui.pager,tile.id,open).clickable(interactionSource=null,indication=null,onClick=open),
+        }.settlingTap(pager,tile.id,open).clickable(interactionSource=null,indication=null,onClick=open),
             contentAlignment=Alignment.Center) {
             val show=!dock && !look.large
             val finish=LocalIconFinish.current
@@ -334,7 +352,7 @@ fun Cell(slot:Int,tile:Tile?,modifier:Modifier,dock:Boolean=false,nested:Boolean
 @Composable
 private fun Caption(title:String,slot:Int,nested:Boolean,reveal:State<Float>?) {
     val ui=LocalSession.current
-    val print=if(nested) Print.Regular else LocalPrint.current
+    val print=if(nested) Print.Regular else LocalPrintState.current.value
     val paper=print==Print.Paper
     val studio=print!=Print.Regular
     val row=(slot-DOCK).mod(ui.capacity)/ui.columns

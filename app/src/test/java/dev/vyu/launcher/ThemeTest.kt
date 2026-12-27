@@ -16,6 +16,12 @@ class ThemeTest {
             if(px>0f) assertTrue(radius<px/2f && px/2f-radius<=.063f)
             assertEquals(radius,disc.bottomEnd.toPx(bounds,Density(3f)),0f)
         }
+        // Fractional pixel sizes (e.g. 60 dp at 337 dpi = 126.375 px) must stay
+        // below half of the integer outline width so Android never clamps to an oval.
+        for(px in listOf(29.48f, 60.4f, 126.375f, 143.225f)) {
+            val radius=disc.topStart.toPx(Size(px,px),Density(1f))
+            assertTrue(radius < kotlin.math.round(px) / 2f)
+        }
         for(preset in listOf(Preset.Himal,Preset.Apex,Preset.Echo)) {
             val plate=requireNotNull(preset.plate)
             assertEquals(plate.radius.toFloat(),plate.shape.topStart.toPx(Size(100f,120f),Density(2f)),.001f)

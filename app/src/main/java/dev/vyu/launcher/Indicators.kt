@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
@@ -114,7 +115,7 @@ internal fun bolt(width: Float, height: Float) = Path().apply {
 @Composable
 internal fun BatteryMark(status: DeviceStatus, normal: Color, width: Dp) {
     val color = status.batteryColor(normal)
-    val numeral = status.percent?.toString() ?: "–"
+    val numeral = status.percent?.let { String.format(java.util.Locale.getDefault(), "%d", it) } ?: "–"
     Spacer(Modifier.size(width, width*.53f).drawWithCache {
         val h = size.height
         val body = size.width * .902f
@@ -146,8 +147,11 @@ internal fun BoxScope.ChargingNotice(ui: Session, tray: Dp, width: Dp, room: () 
     // Consume each transition once. Never defer a stale animation to a later
     // Home visit or replay it when switching the preference back on.
     val enabled = LocalControls.current.chargeAnimation
-    val visible by remember(ui) { derivedStateOf {
-        !ui.editing && ui.panel == Panel.None && ui.folder == null && ui.progress == 0f &&
+    val window = LocalWindowInfo.current
+    val visible by remember(ui, window) { derivedStateOf {
+        window.isWindowFocused && !ui.editing && ui.panel == Panel.None &&
+            ui.retainedPanel == null && ui.folder == null && !ui.folderClosing &&
+            !ui.pulling && ui.progress == 0f && ui.drag == null &&
             !ui.pager.isScrollInProgress && ui.pager.currentPage < ui.pages
     } }
     var active by remember(event) { mutableStateOf(visible && enabled) }

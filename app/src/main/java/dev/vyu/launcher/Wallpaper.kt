@@ -4,18 +4,42 @@ import android.content.Context
 import android.graphics.*
 import android.os.Build
 import android.util.LruCache
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.toColorInt
+import androidx.core.graphics.withClip
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.util.concurrent.Executors
 import kotlin.math.*
 
-class Wallpaper(val image: Bitmap,val soft: Bitmap,val dim: Bitmap,val bright: Boolean,val lens: Lens?,val isPhoto:Boolean,val key:String)
+class Wallpaper(
+    val image: Bitmap,
+    val soft: Bitmap,
+    val dim: Bitmap,
+    val bright: Boolean,
+    val lens: Lens?,
+    val isPhoto: Boolean,
+    val key: String,
+    val viewport: IntSize = IntSize(image.width, image.height)
+) {
+    val imageBitmap: ImageBitmap by lazy(LazyThreadSafetyMode.NONE) { image.asImageBitmap() }
+    val softBitmap: ImageBitmap by lazy(LazyThreadSafetyMode.NONE) { soft.asImageBitmap() }
+    val dimBitmap: ImageBitmap by lazy(LazyThreadSafetyMode.NONE) { dim.asImageBitmap() }
+}
 
-// Serialize the large allocations. A swipe through presets can obsolete a render
-// while a Canvas call is still running. Skip any remaining work for the old choice.
-private val renderWorker=Dispatchers.Default.limitedParallelism(1)
+// Serialize the large allocations on a background-priority worker so WebP
+// decoding and blur passes do not compete with UI/RenderThread frames.
+private val renderWorker = Executors.newSingleThreadExecutor { r ->
+    Thread({
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+        r.run()
+    }, "vyu-render").apply { isDaemon = true }
+}.asCoroutineDispatcher()
 
 // Retain the focal point when a tall illustration becomes a shorter gallery
 // card or landscape viewport. Private photos keep their usual centered crop.
@@ -52,19 +76,29 @@ private suspend fun builtIn(context: Context, w: Int, h: Int, preset: Preset): B
             if (image.matchesViewport(w,h)) return image
             try {
                 currentCoroutineContext().ensureActive()
-                return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {
-                    Canvas(it).cover(image, preset.focusY)
+                val scaled = createBitmap(w, h)
+                try {
+                    Canvas(scaled).cover(image, preset.focusY)
+                } catch (t: Throwable) {
+                    scaled.recycle()
+                    throw t
                 }
+                return scaled
             } finally { image.recycle() }
         }
     }
-    return Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {
-        val canvas = Canvas(it)
+    val generated = createBitmap(w, h)
+    try {
+        val canvas = Canvas(generated)
         when (preset) {
             Preset.Volt -> volt(canvas)
             Preset.Orbit -> orbit(canvas)
             else -> tide(canvas, preset == Preset.Dawn)
         }
+        return generated
+    } catch (t: Throwable) {
+        generated.recycle()
+        throw t
     }
 }
 
@@ -83,14 +117,20 @@ internal fun retainCollection(group: ThemeGroup) {
 internal fun cachedThumbnail(preset: Preset): Bitmap? = cards.get(preset)
 
 internal suspend fun thumbnail(context: Context, preset: Preset): Bitmap = withContext(renderWorker) {
-    cachedThumbnail(preset) ?: builtIn(context, 216, 324, preset).also {
+    cachedThumbnail(preset)?.let { return@withContext it }
+    val bmp = builtIn(context, 216, 324, preset)
+    try {
         ensureActive()
-        it.setHasAlpha(false)
-        it.prepareToDraw()
-        cards.put(preset, it)
-        if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice)
-            trimThumbnails(clear = false)
+        bmp.setHasAlpha(false)
+        bmp.prepareToDraw()
+    } catch (t: Throwable) {
+        bmp.recycle()
+        throw t
     }
+    cards.put(preset, bmp)
+    if (context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice)
+        trimThumbnails(clear = false)
+    bmp
 }
 
 internal suspend fun thumbnails(context: Context, presets: List<Preset> = Preset.entries) =
@@ -124,16 +164,23 @@ suspend fun prepare(context: Context,key: String,width: Int,height: Int): Wallpa
     else if (photo.matchesViewport(w,h)) photo else {
         try {
             job.ensureActive()
-            Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also { Canvas(it).cover(photo) }
+            val scaled = createBitmap(w, h)
+            try {
+                Canvas(scaled).cover(photo)
+            } catch (t: Throwable) {
+                scaled.recycle()
+                throw t
+            }
+            scaled
         } finally { photo.recycle() }
     }
     try {
         job.ensureActive()
         render(key,width,height,full,photo!=null)
-    } catch (cancelled: CancellationException) {
+    } catch (t: Throwable) {
         // The unpublished bitmap is safe to release even on rapid theme taps.
         full.recycle()
-        throw cancelled
+        throw t
     }
 }
 
@@ -143,90 +190,96 @@ private suspend fun render(key: String,width: Int,height: Int,full: Bitmap,isPho
     val h = full.height
     val sw=max(1,w/8)
     val sh=max(1,h/8)
-    val soft=Bitmap.createBitmap(sw,sh,Bitmap.Config.ARGB_8888)
-    Canvas(soft).drawBitmap(full,null,Rect(0,0,sw,sh),Paint(Paint.FILTER_BITMAP_FLAG))
-    val pixels=IntArray(sw*sh)
-    val temp=IntArray(pixels.size)
-    soft.getPixels(pixels,0,sw,0,0,sw,sh)
-    val radius = (min(sw,sh)/24).coerceIn(2,12)
-    fun pass(src:IntArray,dst:IntArray,width:Int,height:Int) {
-        val n=2*radius+1
-        for (y in 0 until height) {
-            var r=0; var g=0; var b=0
-            fun sum(x:Int,sign:Int) {
-                val color=src[y*width+x.coerceIn(0,width-1)]
-                r+=Color.red(color)*sign; g+=Color.green(color)*sign; b+=Color.blue(color)*sign
-            }
-            for (i in -radius..radius) sum(i,1)
-            for (x in 0 until width) {
-                dst[x*height+y]=Color.rgb(r/n,g/n,b/n)
-                sum(x-radius,-1); sum(x+radius+1,1)
+    val soft=createBitmap(sw,sh)
+    var dim: Bitmap? = null
+    try {
+        Canvas(soft).drawBitmap(full,null,Rect(0,0,sw,sh),Paint(Paint.FILTER_BITMAP_FLAG))
+        val pixels=IntArray(sw*sh)
+        val temp=IntArray(pixels.size)
+        soft.getPixels(pixels,0,sw,0,0,sw,sh)
+        val radius = (min(sw,sh)/24).coerceIn(2,12)
+        fun pass(src:IntArray,dst:IntArray,width:Int,height:Int) {
+            val n=2*radius+1
+            for (y in 0 until height) {
+                var r=0; var g=0; var b=0
+                fun sum(x:Int,sign:Int) {
+                    val color=src[y*width+x.coerceIn(0,width-1)]
+                    r+=Color.red(color)*sign; g+=Color.green(color)*sign; b+=Color.blue(color)*sign
+                }
+                for (i in -radius..radius) sum(i,1)
+                for (x in 0 until width) {
+                    dst[x*height+y]=Color.rgb(r/n,g/n,b/n)
+                    sum(x-radius,-1); sum(x+radius+1,1)
+                }
             }
         }
-    }
-    repeat(2) {
+        repeat(2) {
+            job.ensureActive()
+            pass(pixels,temp,sw,sh)
+            pass(temp,pixels,sh,sw)
+        }
         job.ensureActive()
-        pass(pixels,temp,sw,sh)
-        pass(temp,pixels,sh,sw)
-    }
-    job.ensureActive()
-    val bright=pixels.count { Color.green(it)*6+Color.red(it)*3+Color.blue(it)>1700 } > pixels.size/3
-    soft.setPixels(pixels,0,sw,0,0,sw,sh)
-    // Keep the soft glass and dimmed transition samples in their original
-    // colors. Apply the static readability shade once, off the frame path.
-    val paper=key==Preset.Koi.wall
-    val shaded=(bright && !paper) || isPhoto
-    if (shaded) {
-        val brush=Paint().apply {
-            shader=LinearGradient(0f,0f,0f,h.toFloat(),
-                intArrayOf(0x82000000.toInt(),0x54000000,0x63000000),null,Shader.TileMode.CLAMP)
+        val bright=pixels.count { Color.green(it)*6+Color.red(it)*3+Color.blue(it)>1700 } > pixels.size/3
+        soft.setPixels(pixels,0,sw,0,0,sw,sh)
+        // Keep the soft glass and dimmed transition samples in their original
+        // colors. Apply the static readability shade once, off the frame path.
+        val paper=key==Preset.Koi.wall
+        val shaded=(bright && !paper) || isPhoto
+        if (shaded) {
+            val brush=Paint().apply {
+                shader=LinearGradient(0f,0f,0f,h.toFloat(),
+                    intArrayOf(0x82000000.toInt(),0x54000000,0x63000000),null,Shader.TileMode.CLAMP)
+            }
+            Canvas(full).drawRect(0f,0f,w.toFloat(),h.toFloat(),brush)
         }
-        Canvas(full).drawRect(0f,0f,w.toFloat(),h.toFloat(),brush)
+        // Both preset drawings and the center-cropped JPEG fill the viewport.
+        full.setHasAlpha(false)
+        // Combine defocus and theme tint once on the small wallpaper, saving
+        // a full-screen blend during every library and search transition.
+        dim=soft.copy(Bitmap.Config.ARGB_8888,true)
+        val shade=Preset.forWall(key).shade
+        Canvas(dim).drawColor(Color.argb(if(paper) 190 else 107, (shade.red*255).roundToInt(),
+            (shade.green*255).roundToInt(), (shade.blue*255).roundToInt()))
+        job.ensureActive()
+        val lens=if (Build.VERSION.SDK_INT>=33) runCatching { Lens(soft,full,width,height,shaded) }.getOrNull() else null
+        job.ensureActive()
+        full.prepareToDraw()
+        soft.prepareToDraw()
+        dim.prepareToDraw()
+        return Wallpaper(full,soft,dim,bright,lens,isPhoto,key,IntSize(width,height))
+    } catch (t: Throwable) {
+        soft.recycle()
+        dim?.recycle()
+        throw t
     }
-    // Both preset drawings and the center-cropped JPEG fill the viewport.
-    full.setHasAlpha(false)
-    // Combine defocus and theme tint once on the small wallpaper, saving
-    // a full-screen blend during every library and search transition.
-    val dim=soft.copy(Bitmap.Config.ARGB_8888,true)
-    val shade=Preset.forWall(key).shade
-    Canvas(dim).drawColor(Color.argb(if(paper) 190 else 107, (shade.red*255).roundToInt(),
-        (shade.green*255).roundToInt(), (shade.blue*255).roundToInt()))
-    job.ensureActive()
-    val lens=if (Build.VERSION.SDK_INT>=33) runCatching { Lens(soft,full,width,height,shaded) }.getOrNull() else null
-    job.ensureActive()
-    full.prepareToDraw()
-    soft.prepareToDraw()
-    dim.prepareToDraw()
-    return Wallpaper(full,soft,dim,bright,lens,isPhoto,key)
 }
 
 // Original layered seascape. Coordinates stay normalized to the viewport.
 private fun tide(c: Canvas,light:Boolean) {
     c.scale(c.width/400f,c.height/880f)
     val p=Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG)
-    fun colors(s:String)=s.split(" ").map { Color.parseColor("#$it") }.toIntArray()
+    fun colors(s:String)=s.split(" ").map { "#$it".toColorInt() }.toIntArray()
     fun fill(path:Path,start:Float,end:Float,dark:String,day:String,x:Float=0f) {
         p.shader=LinearGradient(0f,start,x,end,colors(if(light)day else dark),null,Shader.TileMode.CLAMP)
         c.drawPath(path,p)
         if (start>0f) {
             // Recess the edge and feather the light back into the lower fold.
-            c.save()
-            c.clipPath(path)
-            p.shader=LinearGradient(0f,start,370f,end,
-                colors(if(light)"BCFFFFFF 5AFFFDF2 B3CAFCFF" else "8CE9FEFF 40FFFFFF 9BA9F8FF"),null,Shader.TileMode.CLAMP)
-            p.style=Paint.Style.STROKE
-            p.strokeWidth=17f
-            p.maskFilter=BlurMaskFilter(18f,BlurMaskFilter.Blur.NORMAL)
-            c.drawPath(path,p)
-            p.maskFilter=null
-            p.strokeWidth=1.35f
-            c.drawPath(path,p)
-            p.style=Paint.Style.FILL
-            c.restore()
+            c.withClip(path) {
+                p.shader=LinearGradient(0f,start,370f,end,
+                    colors(if(light)"BCFFFFFF 5AFFFDF2 B3CAFCFF" else "8CE9FEFF 40FFFFFF 9BA9F8FF"),null,Shader.TileMode.CLAMP)
+                p.style=Paint.Style.STROKE
+                p.strokeWidth=17f
+                p.maskFilter=BlurMaskFilter(18f,BlurMaskFilter.Blur.NORMAL)
+                drawPath(path,p)
+                p.maskFilter=null
+                p.strokeWidth=1.35f
+                drawPath(path,p)
+                p.style=Paint.Style.FILL
+            }
         }
     }
     fun glow(x:Float,y:Float,r:Float,a:String,b:String) {
-        val col=Color.parseColor("#"+if(light)b else a)
+        val col=("#"+if(light)b else a).toColorInt()
         p.shader=RadialGradient(x,y,r,col,col and 0xffffff,Shader.TileMode.CLAMP)
         c.drawCircle(x,y,r,p)
     }

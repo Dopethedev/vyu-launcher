@@ -3,17 +3,16 @@ package dev.vyu.launcher
 import android.app.Application
 import android.content.Intent
 import android.content.pm.LauncherApps
-import android.net.Uri
 import android.os.UserHandle
 import android.provider.MediaStore
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.widget.Toast
 import androidx.compose.runtime.*
+import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
-import java.io.*
 
 // Folder IDs can change during organization. The underlying shortcuts (including
 // the clock) must appear exactly once in each layout. Compare with Home, not the
@@ -36,7 +35,7 @@ internal class HomeUpdates {
     // Keep their Add actions invalid even after reconciling the layout.
     private val uninstalled = mutableSetOf<String>()
     fun canPlace(pkg: String) = pkg !in uninstalled
-    fun installed(pkg: String) { uninstalled -= pkg }
+    fun installed(pkg: String) { removed -= pkg; uninstalled -= pkg }
     private var placeholder: Layout? = null
 
     fun empty(recovering: Boolean): Layout = Layout(List(DOCK) { null }).also {
@@ -66,6 +65,21 @@ private var coldStart = true
 // Main thread only. When Android overlaps a Home/preview handoff, keep
 // the other model's undo stack intact and defer pruning to a cold start.
 private var activeModels = 0
+// Main thread only. Only the newest live Model may persist layouts or prune files.
+private var activeOwner: Model? = null
+
+private data class ScanConfig(val locale: java.util.Locale, val uiMode: Int, val densityDpi: Int)
+
+internal fun estimatePageCapacity(widthPx: Int, heightPx: Int, density: Float, fontScale: Float): Int {
+    if (!density.isFinite() || density <= 0f || widthPx <= 0 || heightPx <= 0) return 24
+    val widthDp = widthPx / density
+    val heightDp = heightPx / density - 72f
+    val tray = if (heightDp < 540f) 72f else Design.tray.value
+    val scale = if (fontScale.isFinite()) fontScale.coerceIn(0.5f, 3f) else 1f
+    val rowHeight = (68f + Design.caption.value * scale * 1.5f).coerceAtLeast(88f)
+    val rows = ((heightDp - tray - 82f) / rowHeight).toInt().coerceIn(1, 6)
+    return rows * gridColumns(widthDp.toInt())
+}
 
 class Model(private val context: Application): AndroidViewModel(context), ComponentCallbacks2 {
     val apps = Apps(context)
@@ -77,8 +91,9 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     var canUndo by mutableStateOf(false)
         private set
     private val store = HomeStore(context.filesDir)
-    private val writer = CoroutineScope(storageDispatcher)
+    private val writer = CoroutineScope(SupervisorJob() + storageDispatcher)
     private val vault = PhotoVault(context)
+    private val ownsPersistence get() = activeOwner === this
     var removingPhotos by mutableStateOf(false)
         private set
     var copyRevision by mutableIntStateOf(0)
@@ -94,21 +109,36 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     val canRestoreArrangement get() = restoration != null
     private val history = History()
     private val updates = HomeUpdates()
-    var pageCapacity=24
+    var pageCapacity = estimatePageCapacity(
+        context.resources.displayMetrics.widthPixels,
+        context.resources.displayMetrics.heightPixels,
+        context.resources.displayMetrics.density,
+        context.resources.configuration.fontScale
+    )
     private var scan: Job? = null
     private var batch: Job? = null
     private val pending = mutableSetOf<String>()
-    private var density = context.resources.configuration.densityDpi
-    private var lastScan=0L
-    private var locale=java.util.Locale.getDefault()
-    private var nightMode=context.resources.configuration.uiMode
+    private fun currentConfig() = ScanConfig(
+        java.util.Locale.getDefault(),
+        context.resources.configuration.uiMode,
+        context.resources.configuration.densityDpi
+    )
+    private var appliedConfig = currentConfig()
+    private var scanConfig: ScanConfig? = null
+    private var lastScan = 0L
     // Live package callbacks handle installs. Avoid a complete package scan on every warm return.
     fun resumed() {
-        val changed=locale!=java.util.Locale.getDefault() || nightMode!=context.resources.configuration.uiMode || density!=context.resources.configuration.densityDpi
-        if(changed) apps.trim(true)
-        if(changed || scan?.isActive!=true && android.os.SystemClock.elapsedRealtime()-lastScan>=30_000L) refresh()
+        activeOwner = this
+        checkRefresh()
     }
-    override fun onConfigurationChanged(newConfig: Configuration) { resumed() }
+    private fun checkRefresh() {
+        val current = currentConfig()
+        val changed = current != (scanConfig ?: appliedConfig)
+        if (changed) apps.trim(true)
+        if (changed || scan?.isActive != true &&
+            (lastScan == 0L || android.os.SystemClock.elapsedRealtime() - lastScan >= 30_000L)) refresh()
+    }
+    override fun onConfigurationChanged(newConfig: Configuration) { checkRefresh() }
     // Older Android versions can signal pressure while Home is still visible.
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
@@ -151,21 +181,31 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
             updates.installed(pkg)
             changed(pkg,user)
         }
-        override fun onPackageChanged(pkg: String, user: UserHandle) = changed(pkg,user)
+        override fun onPackageChanged(pkg: String, user: UserHandle) {
+            if (user != apps.user) return
+            updates.installed(pkg)
+            changed(pkg,user)
+        }
         override fun onPackageRemoved(pkg: String, user: UserHandle) {
             if (user != apps.user) return
             updates.remove(pkg)
-            layout?.takeUnless(updates::awaitingSeed)?.let { publish(it) }
+            if (!removingPhotos) layout?.takeUnless(updates::awaitingSeed)?.let { publish(it) }
             changed(pkg,user)
         }
-        override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) =
-            pkgs.forEach { changed(it,user) }
+        override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) {
+            if (user != apps.user) return
+            pkgs.forEach {
+                updates.installed(it)
+                changed(it,user)
+            }
+        }
         override fun onPackagesUnavailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) =
             pkgs.forEach { changed(it,user) }
     }
 
     init {
         activeModels++
+        activeOwner = this
         context.registerComponentCallbacks(this)
         apps.launcher.registerCallback(callback)
         refresh()
@@ -180,29 +220,34 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         startScan(null)
     }
     private fun startScan(packages: Set<String>?) {
-        scan = viewModelScope.launch {
-            val result = try { apps.list(inventory,packages) }
-            catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: RuntimeException) {
-                message(R.string.unavailable)
-                if (layout == null) load(emptyList())
-                return@launch
-            }
-            if (packages == null) {
-                lastScan=android.os.SystemClock.elapsedRealtime()
-                locale=java.util.Locale.getDefault()
-                nightMode=context.resources.configuration.uiMode
-                density=context.resources.configuration.densityDpi
-            }
-            catalog=result
-            if (layout == null) load(result.list)
-            else if (packages == null && updates.awaitingSeed(layout) && result.list.isNotEmpty()) {
-                val seeded = withContext(Dispatchers.IO) { seed(result.list) }
-                // A user edit (even followed by Undo) takes precedence over
-                // the fallback if it happened while dock resolution ran.
-                if (updates.awaitingSeed(layout)) publish(seeded, seed = true)
+        val config = if (packages == null) currentConfig().also { scanConfig = it } else null
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val result = try { apps.list(inventory,packages) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: RuntimeException) {
+                    message(R.string.unavailable)
+                    if (layout == null) load(emptyList())
+                    return@launch
+                }
+                if (config != null) {
+                    lastScan = android.os.SystemClock.elapsedRealtime()
+                    appliedConfig = config
+                }
+                catalog=result
+                if (layout == null) load(result.list)
+                else if (packages == null && updates.awaitingSeed(layout) && result.list.isNotEmpty()) {
+                    val seeded = withContext(Dispatchers.IO) { seed(result.list) }
+                    // A user edit (even followed by Undo) takes precedence over
+                    // the fallback if it happened while dock resolution ran.
+                    if (updates.awaitingSeed(layout)) publish(seeded, seed = true)
+                }
+            } finally {
+                if (config != null && scan === coroutineContext[Job]) scanConfig = null
             }
         }
+        scan = job
+        job.start()
     }
 
     private suspend fun load(all: List<App>) {
@@ -239,10 +284,11 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         beforeOrganization = snapshot
         layout = current
         canUndo = history.canUndo
-        // Automatic reconciliation must never replace a recovery file.
-        if (!recovering && (seed || current !== home || snapshot !== before)) queueWrite(current)
+        // Automatic reconciliation must never replace a recovery file or write from a superseded Model.
+        if (ownsPersistence && !recovering && (seed || current !== home || snapshot !== before)) queueWrite(current)
     }
     internal fun privacy(look: Look) {
+        if (removingPhotos) return
         val previous = layout ?: return
         val next = previous.look.copy(protectPhotos=look.protectPhotos,
             hideBeforeTyping=look.hideBeforeTyping, dragOnlyEditing=look.dragOnlyEditing)
@@ -271,7 +317,7 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     // This runs after the queued save and leaves files alone on write failure.
     private fun pruneExpired(remembered: Set<String>) {
         val saved=layout ?: return
-        if (remembered.isEmpty() || activeModels!=1 || recovering || removingPhotos) return
+        if (!ownsPersistence || remembered.isEmpty() || activeModels!=1 || recovering || removingPhotos) return
         val expired=(remembered - saved.look.wall - history.photoNames()).filter(PhotoVault::accepts)
         if (expired.isEmpty()) return
         writer.launch {
@@ -287,28 +333,42 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
 
     internal fun erasePhotos(names: Set<String>) {
         val current=layout ?: return
-        if (removingPhotos || recovering || names.any { !PhotoVault.accepts(it) }) return
+        if (!ownsPersistence || removingPhotos || recovering || names.any { !PhotoVault.accepts(it) }) return
         val reset=current.look.wall.startsWith("sky-")
         val replacement=if (reset) current.copy(look=current.look.copy(wall="tide")) else current
         val previous=beforeOrganization
         val erase=names + history.photoNames().filter(PhotoVault::accepts) +
             listOfNotNull(current.look.wall.takeIf(PhotoVault::accepts))
         removingPhotos=true
-        history.forgetPhotos()
-        layout=replacement
         writer.launch {
-            val complete=runCatching {
+            var persisted=false
+            var complete=false
+            try {
                 store.write(replacement,previous)
                 check(store.confirms(replacement))
+                persisted=true
+                val target=erase + runCatching { vault.entries() }.getOrDefault(emptySet())
                 var success=true
-                for (name in erase) if (!vault.delete(name)) success=false
-                success && vault.entries().intersect(erase).isEmpty()
-            }.getOrDefault(false)
-            withContext(Dispatchers.Main) {
-                removingPhotos=false
-                copyRevision++
-                if (complete) migrationFailed=false
-                message(if (complete) R.string.removed_private else R.string.remove_failed)
+                for (name in target) if (!runCatching { vault.delete(name) }.getOrDefault(false)) success=false
+                complete=success && vault.entries().intersect(target).isEmpty()
+            } catch (_: Exception) {
+                // Keep persisted/complete flags as reached before failure.
+            } finally {
+                withContext(Dispatchers.Main + NonCancellable) {
+                    try {
+                        if (persisted) {
+                            history.forgetPhotos()
+                            layout=replacement
+                            canUndo=history.canUndo
+                            if (complete) migrationFailed=false
+                        }
+                        message(if (complete) R.string.removed_private else R.string.remove_failed)
+                    } finally {
+                        removingPhotos=false
+                        copyRevision++
+                        layout?.takeUnless(updates::awaitingSeed)?.let { publish(it) }
+                    }
+                }
             }
         }
     }
@@ -323,9 +383,9 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     private fun seed(all: List<App>): Layout {
         val unused = all.toMutableList()
         val intents = listOf(
-            Intent(Intent.ACTION_DIAL,Uri.parse("tel:")),
-            Intent(Intent.ACTION_SENDTO,Uri.parse("smsto:")),
-            Intent(Intent.ACTION_VIEW,Uri.parse("https://example.org")),
+            Intent(Intent.ACTION_DIAL,"tel:".toUri()),
+            Intent(Intent.ACTION_SENDTO,"smsto:".toUri()),
+            Intent(Intent.ACTION_VIEW,"https://example.org".toUri()),
             Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
         )
         val dock = intents.map { intent ->
@@ -344,6 +404,7 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         return Layout(dock + unused.map { Tile(it.id) })
     }
     fun organize(next: Layout) {
+        if (removingPhotos) return
         val current = layout ?: return
         if (recovering || current.slots.take(DOCK) != next.slots.take(DOCK)) return
         val grouped = current.restoringSlotsOf(next) ?: return
@@ -351,10 +412,11 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         save(grouped)
     }
     fun restoreArrangement() {
+        if (removingPhotos) return
         restoration?.let { save(it) }
     }
     fun save(next: Layout, undoable: Boolean = true) {
-        if (layout == next) return
+        if (removingPhotos || layout == next) return
         val edited = if (updates.awaitingSeed(layout))
             updates.reconcile(next, null, history, pageCapacity).first else next
         if (edited !== next && edited == layout) return
@@ -370,6 +432,7 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     }
 
     private fun queueWrite(next: Layout) {
+        if (!ownsPersistence) return
         // Queued commits outlive the preview activity, in submission order.
         val previous = beforeOrganization
         writer.launch {
@@ -378,11 +441,13 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         }
     }
     fun undo() {
+        if (removingPhotos) return
         history.undo()?.let { save(it,false) }
         canUndo = history.canUndo
     }
     override fun onCleared() {
         activeModels--
+        if (activeOwner === this) activeOwner = null
         apps.launcher.unregisterCallback(callback)
         context.unregisterComponentCallbacks(this)
     }

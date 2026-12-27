@@ -1,6 +1,9 @@
 package dev.vyu.launcher
 
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
 internal enum class ThemeGroup(val label: Int) {
@@ -63,3 +66,4 @@ internal fun paperBars(under:String?,over:String?,mix:Float):Boolean =
     (if(under!=null && mix<.5f) under else over)==Preset.Koi.wall
 
 internal val LocalPalette = compositionLocalOf { Preset.Tide }
+internal val LocalPaletteState = staticCompositionLocalOf<State<Preset>> { mutableStateOf(Preset.Tide) }
