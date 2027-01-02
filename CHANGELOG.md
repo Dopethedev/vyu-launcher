@@ -2,6 +2,20 @@
 
 All notable releases of **Vyu Launcher** (`dev.vyu.launcher`).
 
+## [1.11.1-beta] — 2027-01-02
+
+Real-device GPU, memory, lifecycle, and high-fontScale polish release verified on Samsung Galaxy M32 (Android 13, 90 Hz, `fontScale 1.3`). Installs cleanly in place over `1.11.0-beta`.
+
+### Fixed
+- **Android 13+ Broadcast & Lifecycle Bugs:** Fixed `ACTION_BATTERY_CHANGED` receiver registration (`RECEIVER_EXPORTED`) eliminating `Exported Denial` logcat spam; scoped Wi-Fi/power observation to lifecycle start/stop with serialized Binder calls and instant initial status; enabled `android:enableOnBackInvokedCallback="true"` for predictive back; removed per-touch `preferredRefreshRate` window relayouts; removed forced 30 s full app rescans on resume and avoided evicting icon cache on `TRIM_MEMORY_UI_HIDDEN`.
+- **High-`fontScale` & Layout Polish:** Fixed Edit Mode bar pill crowding when Undo is visible (`FastStepAutoSize` + balanced weights), trimmed leading whitespace/invisible chars in app labels (fixing misaligned Search rows), compacted single-page folders to match their row count, refined hairline dividers and concentric rounded scroll clips in Settings/Customize/Search, added a bottom scrim behind the floating App Library bar, and prevented taps inside modal sheets from passing through to dismiss scrims.
+
+### Improved
+- **GPU & Memory Efficiency:** Replaced Bézier folder/icon clip masks with hardware analytic rounded rects and cached `BitmapShader` folder miniatures; added an interior fast-path and pre-blended shade/tint pass in Liquid Glass; downscaled AGSL lens detail textures to half-res; properly released offscreen layers on `ON_STOP` and warmup `RenderNode`s after shader precompile.
+- **Galaxy M32 (90 Hz) Measured Gains:** Total RAM (PSS) `323.4 MB → 211.1 MB` (`-35%`), GPU `GL mtrack` `201.5 MB → 91.0 MB` (`-55%`), Skia Stencil buffers `12.01 MB → 348 KB` (`-97%`), App Library scroll p50 `53 ms → 29 ms`, Settings scroll p50 `46 ms → 27 ms`, Folder open/close p50 `42 ms → 32 ms`, Search open/close p50 `28 ms → 20 ms`, Customize open p50/p90 `36/97 ms → 28/61 ms`.
+
+---
+
 ## [1.11.0-beta] — 2026-12-27
 
 First public beta signed with Vyu's permanent RSA-4096 release certificate.

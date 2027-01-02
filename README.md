@@ -9,9 +9,9 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/Vyu-1.11.0-beta.apk"><img src="https://img.shields.io/badge/Download-v1.11.0--beta%20APK-D0FF42?style=for-the-badge&logo=android&logoColor=050707" alt="Download v1.11.0-beta APK"></a>
+  <a href="https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.1-beta/Vyu-1.11.1-beta.apk"><img src="https://img.shields.io/badge/Download-v1.11.1--beta%20APK-D0FF42?style=for-the-badge&logo=android&logoColor=050707" alt="Download v1.11.1-beta APK"></a>
   <a href="https://dopethedev.github.io/vyu-launcher/"><img src="https://img.shields.io/badge/Website-Live%20Preview-141A18?style=for-the-badge" alt="Live Website"></a>
-  <a href="https://github.com/Dopethedev/vyu-launcher/releases/tag/v1.11.0-beta"><img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--37)-141A18?style=for-the-badge" alt="Android 8.0+"></a>
+  <a href="https://github.com/Dopethedev/vyu-launcher/releases/tag/v1.11.1-beta"><img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--37)-141A18?style=for-the-badge" alt="Android 8.0+"></a>
   <a href="SECURITY.md"><img src="https://img.shields.io/badge/Network-Zero%20Internet%20Permission-141A18?style=for-the-badge" alt="Zero Internet Permission"></a>
 </p>
 
@@ -57,7 +57,7 @@ Unedited recordings of **Vyu 1.11.0-beta** on Android 15 (`1080 × 2400`, zero p
 
 ## Install & Try Safely
 
-1. **Download:** Grab [`Vyu-1.11.0-beta.apk`](https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/Vyu-1.11.0-beta.apk) (`3.6 MB`) and optionally verify [`SHA256SUMS.txt`](https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.0-beta/SHA256SUMS.txt).
+1. **Download:** Grab [`Vyu-1.11.1-beta.apk`](https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.1-beta/Vyu-1.11.1-beta.apk) (`3.6 MB`) and optionally verify [`SHA256SUMS.txt`](https://github.com/Dopethedev/vyu-launcher/releases/download/v1.11.1-beta/SHA256SUMS.txt).
 2. **Preview without switching:** Open Vyu from your app drawer to test themes, folders, Search, and App Library safely. Press Back to exit anytime.
 3. **Set or switch back anytime:** Open **Vyu Settings → Set as Home** to make Vyu your default launcher, or **Change default Home app** to switch back immediately.
 
@@ -87,19 +87,20 @@ vyu-launcher/
 
 ## Verified Performance (Galaxy M32 · 90 Hz)
 
-Measured in place on **Samsung Galaxy M32** (Android 13, 90 Hz, `1080 × 2400`) with zero crashes or ANRs, alongside **60/60 JVM unit tests**, **0 Lint issues**, **57/57 Android 8 tests**, and **58/58 Android 15 tests**:
+Measured in place on **Samsung Galaxy M32** (Android 13, 90 Hz, `1080 × 2400`, `fontScale 1.3`) with zero crashes or ANRs, alongside **64/64 JVM unit tests**:
 
-| Metric | `1.10.8` | `1.11.0-beta` |
+| Metric | `1.11.0-beta` | `1.11.1-beta` |
 | --- | ---: | ---: |
-| Cold launch (`TotalTime`) | 744 ms | **610 ms** |
-| Home swipes (first 500 ms) | 88.8 FPS | **88.3 FPS** (6/8 at 90.0 FPS) |
-| Edit-mode swipes | 89.8 FPS | **89.2 FPS** |
-| Customize scroll | 86.9 FPS | **87.6 FPS** |
-| Switch to Studio tab | 55.4 ms | **11.3 ms** (90.0 FPS) |
-| Cancel after previewing all Studio themes | 77.6 ms | **33.2 ms** |
-| Customize pre-measure Edit UI peak | 78–82 ms | **43–49 ms** |
+| Total RAM (PSS, full walkthrough) | 323.4 MB | **211.1 MB** (`-35%`) |
+| GPU memory (`GL mtrack`) | 201.5 MB | **91.0 MB** (`-55%`) |
+| Skia Stencil buffers | 12.01 MB | **348 KB** (`-97%`) |
+| App Library scroll (p50 / p90) | 53 ms / 69 ms | **29 ms / 46 ms** |
+| Folder open & close (p50 / p99) | 42 ms / 73 ms | **32 ms / 53 ms** |
+| Search open & close (p50) | 28 ms | **20 ms** |
+| Settings scroll (p50) | 46 ms | **27 ms** (`-41%`) |
+| Customize open (p50 / p90 / p99) | 36 / 97 / 129 ms | **28 / 61 / 89 ms** |
 
-*Beta caveats: the very first cold Customize open right after installing still has one mid-range GPU shader-compile pause (~267–334 ms); unplugged battery drain, sustained thermal throttling, and physical 120 Hz hardware remain to be tested. Long-press app shortcuts, third-party widgets, and configurable grid density are planned for Phase 2.*
+*Beta caveats: on mid-range GPUs (like Mali-G52), full-screen AGSL Liquid Glass sheets spend ~12–16 ms in GPU draw unless **Reduce Glass** is enabled; unplugged battery drain, sustained thermal throttling, and physical 120 Hz hardware remain to be tested. Long-press app shortcuts, third-party widgets, and configurable grid density are planned for Phase 2.*
 
 ---
 

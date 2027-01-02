@@ -6,7 +6,7 @@ body:
     id: version
     attributes:
       label: Vyu Launcher version
-      placeholder: "e.g. 1.11.0-beta"
+      placeholder: "e.g. 1.11.1-beta"
     validations:
       required: true
   - type: input

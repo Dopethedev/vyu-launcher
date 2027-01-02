@@ -24,7 +24,7 @@ Verify a downloaded APK against the release checksum and signature:
 ```sh
 sha256sum -c SHA256SUMS.txt
 VYU_RELEASE_CERT_SHA256=ff64e314e118e58e3418b7a4b4b090528609afb21f2255d11861219b5f45feb1 \
-  tools/verify-apk.sh Vyu-1.11.0-beta.apk release
+  tools/verify-apk.sh Vyu-1.11.1-beta.apk release
 ```
 
 ## Reporting a Vulnerability
