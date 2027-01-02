@@ -192,6 +192,7 @@ private suspend fun render(key: String,width: Int,height: Int,full: Bitmap,isPho
     val sh=max(1,h/8)
     val soft=createBitmap(sw,sh)
     var dim: Bitmap? = null
+    var detail: Bitmap? = null
     try {
         Canvas(soft).drawBitmap(full,null,Rect(0,0,sw,sh),Paint(Paint.FILTER_BITMAP_FLAG))
         val pixels=IntArray(sw*sh)
@@ -241,15 +242,27 @@ private suspend fun render(key: String,width: Int,height: Int,full: Bitmap,isPho
         Canvas(dim).drawColor(Color.argb(if(paper) 190 else 107, (shade.red*255).roundToInt(),
             (shade.green*255).roundToInt(), (shade.blue*255).roundToInt()))
         job.ensureActive()
-        val lens=if (Build.VERSION.SDK_INT>=33) runCatching { Lens(soft,full,width,height,shaded) }.getOrNull() else null
+        val lens=if (Build.VERSION.SDK_INT>=33) {
+            val dw=(w/2).coerceAtLeast(1)
+            val dh=(h/2).coerceAtLeast(1)
+            val d=createBitmap(dw,dh)
+            detail=d
+            Canvas(d).drawBitmap(full,null,Rect(0,0,dw,dh),Paint(Paint.FILTER_BITMAP_FLAG))
+            d.setHasAlpha(false)
+            runCatching { Lens(soft,d,width,height,shaded) }.getOrNull().also {
+                if (it==null) { d.recycle(); detail=null }
+            }
+        } else null
         job.ensureActive()
         full.prepareToDraw()
         soft.prepareToDraw()
         dim.prepareToDraw()
+        detail?.prepareToDraw()
         return Wallpaper(full,soft,dim,bright,lens,isPhoto,key,IntSize(width,height))
     } catch (t: Throwable) {
         soft.recycle()
         dim?.recycle()
+        detail?.recycle()
         throw t
     }
 }

@@ -1,9 +1,8 @@
 package dev.vyu.launcher
 
 import android.content.Intent
-import android.os.Bundle
-import android.view.MotionEvent
 import android.os.Build
+import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -40,45 +39,25 @@ class MainActivity: ComponentActivity() {
             }
         }
     }
-    private var preferredMotionRate=0f
-    private val releaseRate=Runnable { requestRate(0f) }
-
-    private fun requestRate(hz:Float) {
-        val attrs=window.attributes
-        if(attrs.preferredRefreshRate!=hz) {
-            attrs.preferredRefreshRate=hz
-            window.attributes=attrs
-        }
-    }
-    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
-        // Only vote during direct manipulation and the following spring.
-        // The OS keeps control of power limits and actual display timing.
-        when(event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                window.decorView.removeCallbacks(releaseRate)
-                if(preferredMotionRate>0f && window.attributes.preferredRefreshRate==0f &&
-                    needsMotionVote(window.decorView.display?.refreshRate ?: 0f,preferredMotionRate))
-                    requestRate(preferredMotionRate)
-            }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
-                if(window.attributes.preferredRefreshRate>0f) window.decorView.postDelayed(releaseRate,850)
-        }
-        return super.dispatchTouchEvent(event)
-    }
-    override fun onPause() {
-        window.decorView.removeCallbacks(releaseRate)
-        requestRate(0f)
-        super.onPause()
-    }
-
-    @Suppress("DEPRECATION")
     override fun onResume() {
         super.onResume()
-        val display=windowManager.defaultDisplay
-        val mode=display.mode
-        preferredMotionRate=motionRate(mode.physicalWidth,mode.physicalHeight,display.supportedModes.map {
-            Triple(it.physicalWidth,it.physicalHeight,it.refreshRate)
-        })
+        // On API 30+, DisplayModeDirector boosts adaptive 90/120 Hz on touch
+        // without mutating window.attributes (which triggers relayoutWindow).
+        if (Build.VERSION.SDK_INT < 30) {
+            @Suppress("DEPRECATION")
+            val display=windowManager.defaultDisplay
+            val mode=display.mode
+            val rate=motionRate(mode.physicalWidth,mode.physicalHeight,display.supportedModes.map {
+                Triple(it.physicalWidth,it.physicalHeight,it.refreshRate)
+            })
+            if (rate>0f) {
+                val attrs=window.attributes
+                if (attrs.preferredRefreshRate!=rate) {
+                    attrs.preferredRefreshRate=rate
+                    window.attributes=attrs
+                }
+            }
+        }
         if (model.layout!=null) model.resumed()
     }
     private fun retireOtherTasks() {

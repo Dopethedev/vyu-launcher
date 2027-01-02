@@ -52,7 +52,7 @@ internal class PreviewWalls {
 internal fun rememberWallpaper(
     model: Model, size: IntSize, saved: String, key: String, editing: Boolean
 ): State<Wallpaper?> {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     val memory = remember(model, size) { PreviewWalls() }
     // Done can commit an in-flight render. Let it finish without restarting.
     val committed by rememberUpdatedState(saved)
@@ -95,22 +95,23 @@ internal fun WarmThemeCards(ui: Session) {
     }
     val group by remember(ui) {
         derivedStateOf {
-            if (ui.editing && ui.panel == Panel.None && ui.drag == null && !ui.pager.isScrollInProgress) {
+            if (ui.editing && ui.panel == Panel.None && ui.drag == null && !ui.pager.isScrollInProgress && ui.cuePage < 0) {
                 Preset.entries.firstOrNull { it.wall == ui.home.look.wall }?.group ?: ThemeGroup.Studio
             } else null
         }
     }
     val first = group ?: return
+    val appContext = ui.activity.applicationContext
     LaunchedEffect(first) {
         for (preset in Preset.entries) {
-            if (preset.group == first && cachedThumbnail(preset) == null) thumbnail(ui.activity, preset)
+            if (preset.group == first && cachedThumbnail(preset) == null) thumbnail(appContext, preset)
         }
     }
 }
 
 @Composable
 internal fun rememberThemeThumbnails(cards: List<Preset>): Map<Preset, ImageBitmap> {
-    val context = LocalContext.current
+    val context = LocalContext.current.applicationContext
     val images = remember(cards) {
         mutableStateMapOf<Preset, ImageBitmap>().apply {
             for (preset in cards) cachedThumbnail(preset)?.let { put(preset, it.asImageBitmap()) }

@@ -135,18 +135,17 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         val current = currentConfig()
         val changed = current != (scanConfig ?: appliedConfig)
         if (changed) apps.trim(true)
-        if (changed || scan?.isActive != true &&
-            (lastScan == 0L || android.os.SystemClock.elapsedRealtime() - lastScan >= 30_000L)) refresh()
+        if (changed || (scan?.isActive != true && lastScan == 0L)) refresh()
     }
     override fun onConfigurationChanged(newConfig: Configuration) { checkRefresh() }
     // Older Android versions can signal pressure while Home is still visible.
     @Suppress("DEPRECATION")
     override fun onTrimMemory(level: Int) {
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ||
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
-            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-            val critical = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
-                level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val critical = level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL
+        val moderate = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
+        if (critical || moderate) {
             apps.trim(critical)
             trimThumbnails(critical)
         }
@@ -154,9 +153,9 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
     @Deprecated("Legacy callback")
     override fun onLowMemory() { apps.trim(true); trimThumbnails(true) }
 
-    private fun changed(pkg: String, user: UserHandle) {
+    private fun changed(pkg: String, user: UserHandle, invalidateIcons: Boolean = false) {
         if (user != apps.user) return
-        apps.changed(pkg)
+        if (invalidateIcons) apps.changed(pkg)
         pending += pkg
         if (batch?.isActive == true) return
         batch = viewModelScope.launch {
@@ -179,28 +178,28 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
         override fun onPackageAdded(pkg: String, user: UserHandle) {
             if (user != apps.user) return
             updates.installed(pkg)
-            changed(pkg,user)
+            changed(pkg, user, invalidateIcons = true)
         }
         override fun onPackageChanged(pkg: String, user: UserHandle) {
             if (user != apps.user) return
             updates.installed(pkg)
-            changed(pkg,user)
+            changed(pkg, user, invalidateIcons = false)
         }
         override fun onPackageRemoved(pkg: String, user: UserHandle) {
             if (user != apps.user) return
             updates.remove(pkg)
             if (!removingPhotos) layout?.takeUnless(updates::awaitingSeed)?.let { publish(it) }
-            changed(pkg,user)
+            changed(pkg, user, invalidateIcons = true)
         }
         override fun onPackagesAvailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) {
             if (user != apps.user) return
             pkgs.forEach {
                 updates.installed(it)
-                changed(it,user)
+                changed(it, user, invalidateIcons = true)
             }
         }
         override fun onPackagesUnavailable(pkgs: Array<out String>, user: UserHandle, replacing: Boolean) =
-            pkgs.forEach { changed(it,user) }
+            pkgs.forEach { changed(it, user, invalidateIcons = true) }
     }
 
     init {
@@ -234,7 +233,7 @@ class Model(private val context: Application): AndroidViewModel(context), Compon
                     lastScan = android.os.SystemClock.elapsedRealtime()
                     appliedConfig = config
                 }
-                catalog=result
+                if (!catalog.sameContent(result)) catalog = result
                 if (layout == null) load(result.list)
                 else if (packages == null && updates.awaitingSeed(layout) && result.list.isNotEmpty()) {
                     val seeded = withContext(Dispatchers.IO) { seed(result.list) }

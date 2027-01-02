@@ -16,7 +16,6 @@ import android.widget.Toast
 import java.lang.ref.WeakReference
 import java.text.Collator
 import java.util.Locale
-import java.util.WeakHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -70,9 +69,22 @@ internal fun sampleTones(image: Bitmap): IconTones? {
     return IconTones(threshold,ink)
 }
 
-class Catalog(val list: List<App>, locale: Locale) {
+internal fun cleanAppLabel(raw: CharSequence?, fallback: String): String =
+    raw?.toString()?.trim { it <= ' ' || it == '\u00A0' || it == '\u200B' || it == '\uFEFF' }
+        ?.ifEmpty { fallback } ?: fallback
+
+internal fun <T> sameCatalogContent(
+    firstLocale: Locale,
+    firstList: List<T>,
+    secondLocale: Locale,
+    secondList: List<T>
+): Boolean = firstLocale == secondLocale && firstList == secondList
+
+class Catalog(val list: List<App>, val locale: Locale) {
     val byId = list.associateBy(App::id)
     val search = SearchIndex(list, locale, App::label)
+    fun sameContent(other: Catalog): Boolean =
+        sameCatalogContent(locale, list, other.locale, other.list)
 }
 
 class Apps(val context: Context) {
@@ -81,15 +93,20 @@ class Apps(val context: Context) {
     val user = android.os.Process.myUserHandle()
     private val lowRam = context.getSystemService(android.app.ActivityManager::class.java).isLowRamDevice
     private val cache = object : LruCache<App, Artwork>((if (lowRam) 8 else 16) * 1024 * 1024) {
-        // Keep the same number of warm icons. Don't spend savings from the
-        // alpha masks on a larger cache, even on GPUs that expand those masks.
         override fun sizeOf(key: App, value: Artwork) =
-            value.full.allocationByteCount * (if (value.mono == null) 1 else 2)
+            value.full.allocationByteCount + (value.mono?.allocationByteCount ?: 0)
     }
     // Compose may still display an icon after the LRU evicts it. Reuse that
     // same raster in Search, Library and folders without keeping it alive.
-    // Weak keys can also disappear when the package or configuration changes.
-    private val live = WeakHashMap<App, WeakReference<Artwork>>()
+    // Key by id and version so catalog rebuilds do not drop live weak entries.
+    private val live = HashMap<String, WeakReference<Artwork>>()
+    private fun artworkKey(app: App) = "${app.id}|${app.version}"
+    private fun pruneLiveLocked() {
+        val iterator = live.entries.iterator()
+        while (iterator.hasNext()) {
+            if (iterator.next().value.get() == null) iterator.remove()
+        }
+    }
     // Package generations also invalidate the remember() state of visible icons.
     private val generations = mutableMapOf<String,Long>()
     private var nextVersion = 0L
@@ -107,7 +124,7 @@ class Apps(val context: Context) {
                 if (!info.exported || info.packageName == context.packageName) continue
                 val name = ComponentName(info.packageName,info.name)
                 val generation = synchronized(generations) { generations[info.packageName] ?: 0L }
-                val label = runCatching { item.loadLabel(pm).toString() }.getOrDefault(info.packageName)
+                val label = cleanAppLabel(runCatching { item.loadLabel(pm) }.getOrNull(), info.packageName)
                 entries.add(App("$serial:${name.flattenToString()}",label,info.applicationInfo.category,
                     name,qualifier + generation + ":" + info.applicationInfo.sourceDir + "#" + info.iconResource))
             }
@@ -116,7 +133,13 @@ class Apps(val context: Context) {
         val collator = Collator.getInstance(locale)
         Catalog(entries.distinctBy(App::id).sortedWith { a,b -> collator.compare(a.label,b.label) },locale)
     }
-    fun cached(app: App): Artwork? = cache.get(app) ?: synchronized(live) { live[app]?.get() }
+    fun cached(app: App): Artwork? = cache.get(app) ?: synchronized(live) {
+        val key = artworkKey(app)
+        live[key]?.get() ?: run {
+            live.remove(key)
+            null
+        }
+    }
     private val decoders = Dispatchers.IO.limitedParallelism(if (lowRam) 2 else 3)
     private val decodeLocks = Array(32) { Mutex() }
     suspend fun icon(app: App): Artwork? = withContext(decoders) {
@@ -155,7 +178,10 @@ class Apps(val context: Context) {
             result.prepareToDraw()
             mono?.prepareToDraw()
             Artwork(result,mono,tones).also {
-                synchronized(live) { live[app] = WeakReference(it) }
+                synchronized(live) {
+                    if (live.size > 256) pruneLiveLocked()
+                    live[artworkKey(app)] = WeakReference(it)
+                }
                 cache.put(app,it)
             }
         }.getOrNull()
@@ -165,6 +191,7 @@ class Apps(val context: Context) {
     }
     fun trim(background: Boolean) {
         if (background) cache.evictAll() else cache.trimToSize(cache.maxSize()/2)
+        synchronized(live) { pruneLiveLocked() }
     }
 
     fun open(activity: Activity, app: App, bounds: Rect, refresh: () -> Unit) {

@@ -1,6 +1,7 @@
 package dev.vyu.launcher
 
 import java.io.*
+import java.util.Locale
 import kotlin.random.Random
 import org.junit.Assert.*
 import org.junit.Test
@@ -252,5 +253,45 @@ class RegressionTest {
         assertEquals(16, estimatePageCapacity(720, 1280, 2f, 1f))
         assertEquals(36, estimatePageCapacity(1600, 2560, 2f, 1f))
         assertEquals(3, estimatePageCapacity(320, 480, 1.5f, 1f))
+    }
+
+    private data class CatalogEntry(val id: String, val label: String, val category: Int, val version: String)
+
+    @Test fun cleanAppLabelTrimsWhitespaceInvisibleCharsAndFallsBack() {
+        assertEquals("Alarm Clock", cleanAppLabel(" Alarm Clock", "com.clock"))
+        assertEquals("Maps", cleanAppLabel("  Maps \t\n ", "com.maps"))
+        assertEquals("App", cleanAppLabel("\u00A0App\u00A0", "com.app"))
+        assertEquals("Camera", cleanAppLabel("\u200B\uFEFFCamera\u200B", "com.cam"))
+        assertEquals("Google Play Store", cleanAppLabel(" Google Play Store ", "com.vending"))
+        assertEquals("com.empty", cleanAppLabel("", "com.empty"))
+        assertEquals("com.blank", cleanAppLabel("   \u00A0\u200B\uFEFF\t\n ", "com.blank"))
+        assertEquals("com.null", cleanAppLabel(null, "com.null"))
+    }
+
+    @Test fun catalogSameContentChecksLocaleAndEntries() {
+        assertTrue(Catalog(emptyList(), Locale.US).sameContent(Catalog(emptyList(), Locale.US)))
+        assertFalse(Catalog(emptyList(), Locale.US).sameContent(Catalog(emptyList(), Locale.FRANCE)))
+
+        val base = listOf(
+            CatalogEntry("0:com.clock/.Main", "Alarm Clock", -1, "en_US:16:420:0:/base.apk#1"),
+            CatalogEntry("0:com.maps/.Main", "Maps", -1, "en_US:16:420:0:/maps.apk#2")
+        )
+        val equal = listOf(
+            CatalogEntry("0:com.clock/.Main", "Alarm Clock", -1, "en_US:16:420:0:/base.apk#1"),
+            CatalogEntry("0:com.maps/.Main", "Maps", -1, "en_US:16:420:0:/maps.apk#2")
+        )
+        val renamed = listOf(
+            CatalogEntry("0:com.clock/.Main", "Clock", -1, "en_US:16:420:0:/base.apk#1"),
+            CatalogEntry("0:com.maps/.Main", "Maps", -1, "en_US:16:420:0:/maps.apk#2")
+        )
+        val updatedVersion = listOf(
+            CatalogEntry("0:com.clock/.Main", "Alarm Clock", -1, "en_US:16:420:0:/base2.apk#1"),
+            CatalogEntry("0:com.maps/.Main", "Maps", -1, "en_US:16:420:0:/maps.apk#2")
+        )
+        assertTrue(sameCatalogContent(Locale.US, base, Locale.US, equal))
+        assertFalse(sameCatalogContent(Locale.US, base, Locale.US, renamed))
+        assertFalse(sameCatalogContent(Locale.US, base, Locale.US, updatedVersion))
+        assertFalse(sameCatalogContent(Locale.US, base, Locale.FRANCE, equal))
+        assertFalse(sameCatalogContent(Locale.US, base, Locale.US, equal.reversed()))
     }
 }

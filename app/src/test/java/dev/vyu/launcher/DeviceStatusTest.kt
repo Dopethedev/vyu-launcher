@@ -62,4 +62,84 @@ class DeviceStatusTest {
         assertEquals(WifiLink.Limited, links.update(2, false))
         assertEquals(WifiLink.Inactive, links.update(2, null))
     }
+
+    @Test fun stickyInitialReadingFollowedByLivePlugInFiresChargeEvent() {
+        val tracker = PowerTracker()
+        val seeded = tracker.apply(
+            current = DeviceStatus(wifi = WifiLink.Connected),
+            level = 64,
+            scale = 100,
+            plugged = false,
+            status = BATTERY_STATUS_DISCHARGING,
+            sticky = true,
+            elapsedMs = 100L
+        )
+        assertEquals(64, seeded.percent)
+        assertFalse(seeded.charging)
+        assertFalse(seeded.plugged)
+        assertEquals(0L, seeded.chargeEvent)
+        assertEquals(WifiLink.Connected, seeded.wifi)
+
+        val replayed = tracker.apply(
+            current = seeded,
+            level = 64,
+            scale = 100,
+            plugged = false,
+            status = BATTERY_STATUS_DISCHARGING,
+            sticky = true,
+            elapsedMs = 120L
+        )
+        assertSame(seeded, replayed)
+
+        val pluggedIn = tracker.apply(
+            current = replayed,
+            level = 64,
+            scale = 100,
+            plugged = true,
+            status = BATTERY_STATUS_CHARGING,
+            sticky = false,
+            elapsedMs = 250L
+        )
+        assertTrue(pluggedIn.charging)
+        assertTrue(pluggedIn.plugged)
+        assertNotEquals(0L, pluggedIn.chargeEvent)
+        assertEquals(250L, pluggedIn.chargeEvent)
+
+        val lateSticky = tracker.apply(
+            current = pluggedIn,
+            level = 64,
+            scale = 100,
+            plugged = false,
+            status = BATTERY_STATUS_DISCHARGING,
+            sticky = true,
+            elapsedMs = 260L
+        )
+        assertSame(pluggedIn, lateSticky)
+    }
+
+    @Test fun stickyInitialChargingDoesNotTriggerAnimation() {
+        val tracker = PowerTracker()
+        val seeded = tracker.apply(
+            current = DeviceStatus(),
+            level = 50,
+            scale = 100,
+            plugged = true,
+            status = BATTERY_STATUS_CHARGING,
+            sticky = true,
+            elapsedMs = 100L
+        )
+        assertTrue(seeded.charging)
+        assertEquals(0L, seeded.chargeEvent)
+        val tick = tracker.apply(
+            current = seeded,
+            level = 51,
+            scale = 100,
+            plugged = true,
+            status = BATTERY_STATUS_CHARGING,
+            sticky = false,
+            elapsedMs = 200L
+        )
+        assertEquals(51, tick.percent)
+        assertEquals(0L, tick.chargeEvent)
+    }
 }

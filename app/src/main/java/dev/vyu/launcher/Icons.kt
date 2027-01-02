@@ -1,5 +1,8 @@
 package dev.vyu.launcher
 
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Shader
 import android.text.format.DateFormat
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -22,7 +25,9 @@ import androidx.compose.ui.text.style.*
 import androidx.compose.ui.unit.*
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.Date
+import kotlin.math.roundToInt
 
 // Restrict caption invalidation to changes in background contrast.
 internal enum class Print { Regular, Dark, Paper }
@@ -45,16 +50,7 @@ private val discOutline=RoundedCornerShape(object:CornerSize {
 internal val Plate.shape get()=if(radius==50) discOutline else RoundedCornerShape(radius)
 
 private val MiniMask=RoundedCornerShape(29)
-private val mask=GenericShape { s,_ ->
-    val w=s.width
-    val h=s.height
-    moveTo(w*.5f,0f)
-    cubicTo(w*.94f,0f,w,h*.06f,w,h*.5f)
-    cubicTo(w,h*.94f,w*.94f,h,w*.5f,h)
-    cubicTo(w*.06f,h,0f,h*.94f,0f,h*.5f)
-    cubicTo(0f,h*.06f,w*.06f,0f,w*.5f,0f)
-    close()
-}
+private val mask=RoundedCornerShape(26)
 
 private val iconBorder=Brush.verticalGradient(listOf(
     Color.White.copy(.56f),Color.White.copy(.06f),Color.Black.copy(.13f)
@@ -99,6 +95,7 @@ fun Magnifier(size:Dp) {
 internal class IconFinish(val style:Finish, hue:Int, reduced:Boolean, opacity:Int, plate:Plate?) {
     val matte=plate!=null
     val plateShape=plate?.shape
+    val plateRadius=plate?.radius
     private val ink=plate?.ink ?: if(style==Finish.Tinted) Color.hsv(hue.toFloat(),.74f,1f) else Color.White
     val base=when(style) {
         Finish.Dark -> Color(0xff181a22)
@@ -217,31 +214,17 @@ private fun ArtworkIcon(app:App?,edge:Dp,finish:State<IconFinish>) {
 }
 
 @Composable
-fun Face(tile:Tile,size:Dp) {
+fun Face(tile:Tile,size:Dp,lightweight:Boolean=false) {
     val catalog=LocalInventory.current
     when {
-        tile.id==CLOCK -> ClockFace(size)
+        tile.id==CLOCK -> ClockFace(size,lightweight)
         tile.folder -> {
             val plate=LocalPlateState.current.value
             Glass(Modifier.size(size),size*((plate?.radius ?: 29)/100f),
-                clipShape=if(plate?.radius==50) discOutline else null) {
-                val count = tile.children.size
-                val compact = count <= 4
-                val columns = if (compact) 2 else 3
-                val rows = if (!compact) 3 else (count + 1) / 2
-                val gap = size * if (compact) .055f else .037f
-                val mini = size * if (compact) .35f else .23f
-                Column(Modifier.align(Alignment.Center), verticalArrangement=Arrangement.spacedBy(gap),
-                    horizontalAlignment=Alignment.CenterHorizontally) {
-                    repeat(rows) { y ->
-                        Row(horizontalArrangement=Arrangement.spacedBy(gap)) {
-                            repeat(if (count == 1) 1 else columns) { x ->
-                                val id = tile.children.getOrNull(y * columns + x)
-                                if (id == null) Spacer(Modifier.size(mini)) else ArtworkIcon(catalog[id],mini)
-                            }
-                        }
-                    }
-                }
+                interactive=!lightweight,
+                clipShape=if(plate?.radius==50) discOutline else null,
+                shadow=!lightweight,lightweight=lightweight) {
+                FolderMiniatures(tile.children)
             }
         }
         else -> ArtworkIcon(catalog[tile.id],size)
@@ -249,7 +232,123 @@ fun Face(tile:Tile,size:Dp) {
 }
 
 @Composable
-private fun ClockFace(size:Dp) {
+private fun FolderMiniatures(children:List<String>) {
+    val apps=LocalApps.current
+    val inventory=LocalInventory.current
+    val finish=LocalIconFinish.current
+    val visible=minOf(children.size,9)
+    val items=remember(children,inventory) { List(visible) { inventory[children[it]] } }
+    val artworks=remember(items,apps) { Array<Artwork?>(items.size) { items[it]?.let(apps::cached) } }
+    val loaded=remember(items,apps) { mutableIntStateOf(0) }
+    val needsLoad=remember(items,apps) { items.indices.any { items[it]!=null && artworks[it]==null } }
+    if(needsLoad) LaunchedEffect(items,apps) {
+        for(i in items.indices) {
+            val app=items[i]
+            if(app!=null && artworks[i]==null) launch {
+                val art=apps.icon(app)
+                artworks[i]=art
+                loaded.intValue++
+            }
+        }
+    }
+    if(items.isEmpty()) return
+    Spacer(Modifier.fillMaxSize().drawWithCache {
+        val n=items.size
+        val compact=n<=4
+        val columns=if(compact) 2 else 3
+        val rows=if(!compact) 3 else (n+1)/2
+        val rowCols=if(n==1) 1 else columns
+        val miniPx=(size.minDimension*if(compact).35f else .23f).roundToInt().coerceAtLeast(1)
+        val gapPx=(size.minDimension*if(compact).055f else .037f).roundToInt()
+        val totalW=rowCols*miniPx+(rowCols-1)*gapPx
+        val totalH=rows*miniPx+(rows-1)*gapPx
+        val startX=((size.width-totalW)*.5f).roundToInt()
+        val startY=((size.height-totalH)*.5f).roundToInt()
+        val step=miniPx+gapPx
+        val sideF=miniPx.toFloat()
+        val miniSize=Size(sideF,sideF)
+        val frame=Stroke(kotlin.math.ceil(.65.dp.toPx()))
+        val rim=Stroke(kotlin.math.ceil(1.dp.toPx()))
+        val miniBorder=Brush.verticalGradient(
+            listOf(Color.White.copy(.56f),Color.White.copy(.06f),Color.Black.copy(.13f)),
+            startY=0f,endY=sideF
+        )
+        val miniLight=Brush.linearGradient(
+            0f to Color.White.copy(.52f),.28f to Color.White.copy(.08f),
+            .65f to Color.Transparent,1f to Color.White.copy(.28f),
+            start=Offset.Zero,end=Offset(sideF,sideF)
+        )
+        val miniShine=Brush.linearGradient(
+            0f to Color.White.copy(.95f),.42f to Color.White.copy(.12f),
+            .66f to Color.White.copy(.04f),1f to Color.White.copy(.82f),
+            start=Offset.Zero,end=Offset(sideF,sideF)
+        )
+        val placeholder=Color.White.copy(.13f)
+        val shaderBitmaps=arrayOfNulls<android.graphics.Bitmap>(n)
+        val shaders=arrayOfNulls<BitmapShader>(n)
+        val matrix=Matrix()
+        val imgPaint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+        var qPaint:android.graphics.Paint?=null
+        val rtl=layoutDirection==LayoutDirection.Rtl
+        val bodyPx=Design.body.toPx()
+        onDrawBehind {
+            if(loaded.intValue<0) return@onDrawBehind
+            val paint=finish.value
+            val pct=paint.plateRadius ?: 29
+            val corner=if(pct==50) (sideF*.5f - 1f/16f).coerceAtLeast(0f) else sideF*(pct/100f)
+            val cornerRadius=CornerRadius(corner,corner)
+            val nativeCanvas=drawContext.canvas.nativeCanvas
+            for(idx in 0 until n) {
+                val y=idx/columns
+                val x=idx%columns
+                val col=if(rtl) rowCols-1-x else x
+                val left=(startX+col*step).toFloat()
+                val top=(startY+y*step).toFloat()
+                val app=items[idx]
+                val artwork=artworks[idx]
+                translate(left,top) {
+                    if(artwork==null) {
+                        drawRoundRect(placeholder,size=miniSize,cornerRadius=cornerRadius)
+                        if(app==null) {
+                            val p=qPaint ?: android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                color=android.graphics.Color.WHITE
+                                textAlign=android.graphics.Paint.Align.CENTER
+                                typeface=android.graphics.Typeface.DEFAULT_BOLD
+                                textSize=minOf(bodyPx,sideF*.72f)
+                            }.also { qPaint=it }
+                            val fm=p.fontMetrics
+                            nativeCanvas.drawText("?",sideF*.5f,sideF*.5f-(fm.ascent+fm.descent)*.5f,p)
+                        }
+                    } else {
+                        if(paint.base.alpha<1f) drawRoundRect(placeholder,size=miniSize,cornerRadius=cornerRadius)
+                        if(paint.style!=Finish.Default) drawRoundRect(paint.base,size=miniSize,cornerRadius=cornerRadius)
+                        if(paint.style==Finish.Clear) {
+                            drawRoundRect(paint.glass,size=miniSize,cornerRadius=cornerRadius)
+                            drawRoundRect(miniLight,size=miniSize,cornerRadius=cornerRadius)
+                        }
+                        val raw=if(paint.style!=Finish.Default) artwork.mono ?: artwork.full else artwork.full
+                        val shader=if(shaderBitmaps[idx]===raw && shaders[idx]!=null) shaders[idx]!! else {
+                            BitmapShader(raw,Shader.TileMode.CLAMP,Shader.TileMode.CLAMP).also { s ->
+                                matrix.setScale(sideF/raw.width.coerceAtLeast(1),sideF/raw.height.coerceAtLeast(1))
+                                s.setLocalMatrix(matrix)
+                                shaderBitmaps[idx]=raw
+                                shaders[idx]=s
+                            }
+                        }
+                        imgPaint.shader=shader
+                        imgPaint.colorFilter=paint.filter(artwork)?.asAndroidColorFilter()
+                        nativeCanvas.drawRoundRect(0f,0f,sideF,sideF,corner,corner,imgPaint)
+                        if(paint.rim) drawRoundRect(miniShine,size=miniSize,cornerRadius=cornerRadius,style=rim)
+                    }
+                    if(!paint.matte) drawRoundRect(miniBorder,size=miniSize,cornerRadius=cornerRadius,style=frame)
+                }
+            }
+        }
+    })
+}
+
+@Composable
+private fun ClockFace(size:Dp,lightweight:Boolean=false) {
     val context=LocalContext.current
     var active by remember { mutableStateOf(false) }
     LifecycleResumeEffect(Unit) { active=true; onPauseOrDispose { active=false } }
@@ -259,7 +358,8 @@ private fun ClockFace(size:Dp) {
     }
     val time=DateFormat.getTimeFormat(context).format(now)
     val date=DateFormat.format("EEE d",now).toString()
-    Glass(Modifier.size(size).semantics { contentDescription="$time, $date" },size*.3f,true) {
+    Glass(Modifier.size(size).semantics { contentDescription="$time, $date" },size*.3f,true,
+        interactive=!lightweight,shadow=!lightweight,lightweight=lightweight) {
         Column(Modifier.align(Alignment.Center),horizontalAlignment=Alignment.CenterHorizontally) {
             Text(date,fontSize=10.sp,color=LocalPaletteState.current.value.accent,maxLines=1)
             Text(time,fontSize=if(time.length>5)11.sp else 15.sp,fontWeight=FontWeight.Bold,maxLines=1,
@@ -327,9 +427,13 @@ fun Cell(
                 scaleY=scale.value
             },horizontalAlignment=Alignment.CenterHorizontally) {
                 Box(Modifier.size(icon).graphicsLayer {
-                    val paint=finish.value
-                    shape=paint.plateShape ?: mask
-                    shadowElevation=(if(paint.matte) 1.dp else 3.dp).toPx()
+                    if(!tile.folder) {
+                        val paint=finish.value
+                        shape=paint.plateShape ?: mask
+                        shadowElevation=(if(paint.matte) 1.dp else 3.dp).toPx()
+                    } else {
+                        shadowElevation=0f
+                    }
                     val phase=reveal?.value ?: 1f
                     scaleX=1f+(1f-phase)*(if(compactPreview) 1f else .32f)
                     scaleY=scaleX
@@ -361,7 +465,7 @@ private fun Caption(title:String,slot:Int,nested:Boolean,reveal:State<Float>?) {
     // over the drawing itself on full pages and short screens.
     val busy=studio && (row>=3 || view.height<view.width*2)
     val backing=if(paper) Color(0xfffaf1df) else Color(0xff090c16)
-    val caption=Modifier.graphicsLayer {
+    val caption=Modifier.padding(horizontal=3.dp).graphicsLayer {
         alpha=(((reveal?.value ?: 1f)-.44f)/.56f).coerceIn(0f,1f)
     }.clearAndSetSemantics {}
     Text(title,if(busy) caption.background(backing.copy(.88f),CircleShape).padding(horizontal=4.dp) else caption,

@@ -69,11 +69,17 @@ fun FolderLayer() {
         val density=LocalDensity.current
         val titleSpace=with(density) { (28.sp.toDp()*1.45f+28.dp).coerceAtLeast(64.dp) }
         val side=minOf(380.dp,maxWidth-44.dp,maxHeight-titleSpace).coerceAtLeast(164.dp)
+        val visibleRows=if(pager.pageCount>1) 3 else ((tile.children.size+2)/3).coerceIn(1,3)
+        val boxHeight=when(visibleRows) {
+            1 -> (side*.48f).coerceAtLeast(138.dp).coerceAtMost(side)
+            2 -> (side*.74f).coerceAtLeast(210.dp).coerceAtMost(side)
+            else -> side
+        }
         var center by remember { mutableStateOf(Offset.Zero) }
         val px=with(density){ side.toPx() }
-        val plateRadius=LocalPlate.current?.radius ?: 29
+        val py=with(density){ boxHeight.toPx() }
         val openRatio=.128f
-        val closedRatio=if(plateRadius==50) .5f-1f/(16f*px).coerceAtLeast(1f) else plateRadius/100f
+        val cornerRadius=minOf(side*openRatio,boxHeight*.36f)
         Box(Modifier.fillMaxSize().clickable(interactionSource=null,indication=null) { commit(); ui.folder=null })
         // Only the layer and lens read the animation clock. The cells keep their measured sizes.
         fun resolvedSource():Rect=if(!source.isEmpty) source else {
@@ -91,33 +97,35 @@ fun FolderLayer() {
                     keyboardActions=KeyboardActions(onDone={commit()}))
             }
             Spacer(Modifier.height(12.dp))
-            Box(Modifier.size(side).onPlaced { center=it.positionInRoot()+it.size.toSize().center }) {
-                Glass(Modifier.fillMaxSize().graphicsLayer {
+            Box(Modifier.size(side,boxHeight).onPlaced { center=it.positionInRoot()+it.size.toSize().center }) {
+                Glass(Modifier.fillMaxSize().shieldTaps().graphicsLayer {
                     val t=phase.value
                     val s=resolvedSource()
                     scaleX=zoom(t,s)
                     scaleY=scaleX
                     translationX=(s.center.x-center.x)*(1f-t)
                     translationY=(s.center.y-center.y)*(1f-t)
-                },side*openRatio,radiusScale={ 1f+((closedRatio/openRatio)-1f)*(1f-phase.value) },transform={
+                },cornerRadius,interactive=false,shadow=false,transform={
                     val t=phase.value
                     val s=resolvedSource()
-                    val half=px*zoom(t,s)*.5f
+                    val z=zoom(t,s)
+                    val halfW=px*z*.5f
+                    val halfH=py*z*.5f
                     val c=center+(s.center-center)*(1f-t)
-                    Rect(c.x-half,c.y-half,c.x+half,c.y+half)
+                    Rect(c.x-halfW,c.y-halfH,c.x+halfW,c.y+halfH)
                 }) {
                     HorizontalPager(pager,Modifier.fillMaxSize(),userScrollEnabled=ui.drag==null) { page ->
                         Column(Modifier.fillMaxSize().padding(
                             start=side*.05f,end=side*.05f,top=side*.065f,
                             bottom=if(pager.pageCount>1) 26.dp else side*.065f
                         )) {
-                            repeat(3) { row ->
+                            repeat(visibleRows) { row ->
                                 Row(Modifier.fillMaxWidth().weight(1f)) {
                                     repeat(3) { col ->
                                         val id=tile.children.getOrNull(page*9+row*3+col)
                                         if(id!=null) {
                                             // Map the larger miniature icons back to their actual Home
-                                            // positions while the open folder keeps a 3 × 3 grid.
+                                            // positions while the open folder keeps a 3 × visibleRows grid.
                                             val count=tile.children.size
                                             val index=row*3+col
                                             val dx=if(count<=4) {
@@ -126,12 +134,17 @@ fun FolderLayer() {
                                             } else (1-col)*.033f
                                             val dy=if(count<=4) {
                                                 val previewY=if(count<=2) .5f else .2975f+(index/2)*.405f
-                                                previewY-(.21f+.29f*row)
-                                            } else (1-row)*.023f
+                                                val rowCenter=when(visibleRows) {
+                                                    1 -> .5f
+                                                    2 -> .29f+.42f*row
+                                                    else -> .21f+.29f*row
+                                                }
+                                                previewY-rowCenter
+                                            } else ((visibleRows-1)*.5f-row)*.023f
                                             Cell(ui.home.find(tile.id),Tile(id),
                                                 Modifier.weight(1f).fillMaxHeight().graphicsLayer {
                                                     translationX=dx*(1f-phase.value)*px*(if(ui.rtl) -1f else 1f)
-                                                    translationY=dy*(1f-phase.value)*px
+                                                    translationY=dy*(1f-phase.value)*py
                                                 },nested=true,reveal=phase,compactPreview=count<=4,pager=pager)
                                         }
                                         else Spacer(Modifier.weight(1f))

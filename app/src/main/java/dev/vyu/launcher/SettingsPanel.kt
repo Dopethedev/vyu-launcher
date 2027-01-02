@@ -144,11 +144,15 @@ internal fun SettingsPanel() {
                 }
             }
         }
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.10f)))
+        val scrollViewport=Modifier.weight(1f,fill=false)
+            .padding(bottom=14.dp)
+            .clip(RoundedCornerShape(bottomStart=20.dp,bottomEnd=20.dp))
         if (controls) {
-            Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(bottom=18.dp)) {
+            Column(scrollViewport.verticalScroll(rememberScrollState()).padding(top=10.dp,bottom=10.dp)) {
                 PrivacyControls(ui,look)
             }
-        } else Column(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState()).padding(bottom=18.dp)) {
+        } else Column(scrollViewport.verticalScroll(rememberScrollState()).padding(top=10.dp,bottom=10.dp)) {
             Connections(
                 onWifi={ if (ui.panel==Panel.Settings) openSettings(Intent(Settings.ACTION_WIFI_SETTINGS)) },
                 onBattery={ if (ui.panel==Panel.Settings) openSettings(Intent(Intent.ACTION_POWER_USAGE_SUMMARY), Settings.ACTION_BATTERY_SAVER_SETTINGS) }
@@ -389,7 +393,7 @@ private fun Setting(label: Int, selected: Boolean? = null, icon: @Composable () 
     Row(Modifier.fillMaxWidth().then(click).heightIn(min=52.dp).padding(horizontal=14.dp,vertical=9.dp),
         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(26.dp),contentAlignment=Alignment.Center) { icon() }
-        Text(stringResource(label),Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Medium)
+        Text(stringResource(label),Modifier.weight(1f),fontSize=15.sp,lineHeight=20.sp,fontWeight=FontWeight.Medium)
         if (selected == null) {
             val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == LayoutDirection.Rtl
             Canvas(Modifier.size(16.dp).graphicsLayer { scaleX=if (rtl) -1f else 1f }) {
@@ -414,8 +418,7 @@ private fun Setting(label: Int, selected: Boolean? = null, icon: @Composable () 
 
 @Composable
 private fun WallpaperSwatch() {
-    val wall=LocalWall.current
-    val thumb=remember(wall) { wall?.image?.asImageBitmap() }
+    val thumb=LocalWall.current?.imageBitmap
     if (thumb!=null) Image(thumb,null,Modifier.fillMaxSize(.97f).clip(RoundedCornerShape(7.dp))
         .border(.65.dp,Color.White.copy(.42f),RoundedCornerShape(7.dp)),contentScale=ContentScale.Crop)
 }

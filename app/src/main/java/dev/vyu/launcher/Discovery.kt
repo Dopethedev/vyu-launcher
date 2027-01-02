@@ -71,40 +71,47 @@ fun Library() {
     val access=if(category!=null) Modifier.clearAndSetSemantics { hideFromAccessibility() } else Modifier
     Column(Modifier.fillMaxSize().then(access).focusProperties {
         onEnter={ if(category!=null) cancelFocusChange() }
-    }.focusGroup().padding(bottom=if(ui.libraryQuery) reserved else 0.dp).padding(horizontal=20.dp)) {
+    }.focusGroup().padding(bottom=if(ui.libraryQuery) reserved else 0.dp)) {
         if(ui.libraryQuery) {
-            SearchField(ui.panel==Panel.None,library=true)
-            Results()
+            Column(Modifier.fillMaxSize().padding(horizontal=20.dp)) {
+                SearchField(ui.panel==Panel.None,library=true)
+                Results()
+            }
         } else {
-            LazyVerticalGrid(GridCells.Adaptive(146.dp),Modifier.fillMaxWidth().weight(1f),
-                contentPadding=PaddingValues(vertical=20.dp),horizontalArrangement=Arrangement.spacedBy(20.dp),
-                verticalArrangement=Arrangement.spacedBy(19.dp)) {
-                items(groups,key={it.key}) { entry ->
-                    val list=entry.value
-                    Column(horizontalAlignment=Alignment.CenterHorizontally) {
-                        Glass(Modifier.fillMaxWidth().aspectRatio(1f),32.dp) {
-                            val rows=if(list.size>2)2 else 1
-                            Column(Modifier.fillMaxSize().padding(10.dp)) {
-                                repeat(rows) { row ->
-                                    Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.Center) {
-                                        repeat(minOf(2,list.size-row*2)) { column ->
-                                            val i=row*2+column
-                                            val app=list[i]
-                                            if(i==3 && list.size>4) {
-                                                Box(Modifier.weight(1f).fillMaxHeight()
-                                                    .settlingTap(ui.pager,"#cat:${entry.key}") { ui.category=entry.key }
-                                                    .clickable { ui.category=entry.key }
-                                                    .semantics { contentDescription=entry.key },contentAlignment=Alignment.Center) {
-                                                    Face(Tile("#preview",entry.key,list.drop(3).take(9).map { it.id }),56.dp)
-                                                }
-                                            } else key(app.id) {
-                                                val anchor=remember { IconAnchor() }
-                                                Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription=app.label }
-                                                    .settlingTap(ui.pager,app.id) { ui.launch(app,anchor.bounds) }
-                                                    .combinedClickable(onLongClick={ui.popup(app.id)}) { ui.launch(app,anchor.bounds) },
-                                                    contentAlignment=Alignment.Center) {
-                                                    Box(Modifier.onPlaced { anchor.position=it }) {
-                                                        ArtworkIcon(app,if(list.size==1)70.dp else 57.dp)
+            Box(Modifier.fillMaxWidth().weight(1f)) {
+                LazyVerticalGrid(GridCells.Adaptive(146.dp),Modifier.fillMaxSize(),
+                    contentPadding=PaddingValues(start=20.dp,end=20.dp,top=18.dp,bottom=92.dp),
+                    horizontalArrangement=Arrangement.spacedBy(20.dp),
+                    verticalArrangement=Arrangement.spacedBy(19.dp)) {
+                    items(groups,key={it.key}) { entry ->
+                        val list=entry.value
+                        Column(horizontalAlignment=Alignment.CenterHorizontally) {
+                            Glass(Modifier.fillMaxWidth().aspectRatio(1f),32.dp,
+                                dense=true,interactive=false,shadow=false,lightweight=true) {
+                                val rows=if(list.size>2)2 else 1
+                                Column(Modifier.fillMaxSize().padding(10.dp)) {
+                                    repeat(rows) { row ->
+                                        Row(Modifier.fillMaxWidth().weight(1f),horizontalArrangement=Arrangement.Center) {
+                                            repeat(minOf(2,list.size-row*2)) { column ->
+                                                val i=row*2+column
+                                                val app=list[i]
+                                                if(i==3 && list.size>4) {
+                                                    Box(Modifier.weight(1f).fillMaxHeight()
+                                                        .settlingTap(ui.pager,"#cat:${entry.key}") { ui.category=entry.key }
+                                                        .clickable { ui.category=entry.key }
+                                                        .semantics { contentDescription=entry.key },contentAlignment=Alignment.Center) {
+                                                        Face(Tile("#preview",entry.key,list.drop(3).take(9).map { it.id }),
+                                                            56.dp,lightweight=true)
+                                                    }
+                                                } else key(app.id) {
+                                                    val anchor=remember { IconAnchor() }
+                                                    Box(Modifier.weight(1f).fillMaxHeight().semantics { contentDescription=app.label }
+                                                        .settlingTap(ui.pager,app.id) { ui.launch(app,anchor.bounds) }
+                                                        .combinedClickable(onLongClick={ui.popup(app.id)}) { ui.launch(app,anchor.bounds) },
+                                                        contentAlignment=Alignment.Center) {
+                                                        Box(Modifier.onPlaced { anchor.position=it }) {
+                                                            ArtworkIcon(app,if(list.size==1)70.dp else 57.dp)
+                                                        }
                                                     }
                                                 }
                                             }
@@ -112,32 +119,37 @@ fun Library() {
                                     }
                                 }
                             }
+                            Spacer(Modifier.height(6.dp))
+                            Text(entry.key,fontWeight=FontWeight.Medium,fontSize=13.sp,lineHeight=16.sp,
+                                textAlign=TextAlign.Center,maxLines=2,overflow=TextOverflow.Ellipsis)
                         }
-                        Spacer(Modifier.height(6.dp))
-                        Text(entry.key,fontWeight=FontWeight.Medium,fontSize=13.sp,textAlign=TextAlign.Center,
-                            maxLines=2,overflow=TextOverflow.Ellipsis)
                     }
                 }
-            }
-            Row(Modifier.fillMaxWidth().padding(vertical=10.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),
-                verticalAlignment=Alignment.CenterVertically) {
-                Glass(Modifier.weight(1f).heightIn(min=54.dp).clickable { ui.query=""; ui.libraryQuery=true },28.dp) {
-                    Row(Modifier.align(Alignment.Center).padding(12.dp),verticalAlignment=Alignment.CenterVertically,
-                        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-                        Magnifier(19.dp)
-                        Text(stringResource(R.string.library),fontWeight=FontWeight.Medium)
+                Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Transparent,Color.Black.copy(.35f))))
+                    .padding(horizontal=20.dp,vertical=10.dp),
+                    horizontalArrangement=Arrangement.spacedBy(10.dp),
+                    verticalAlignment=Alignment.CenterVertically) {
+                    Glass(Modifier.weight(1f).heightIn(min=54.dp).clickable { ui.query=""; ui.libraryQuery=true },
+                        28.dp,dense=true,interactive=false,shadow=false,lightweight=true) {
+                        Row(Modifier.align(Alignment.Center).padding(12.dp),verticalAlignment=Alignment.CenterVertically,
+                            horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                            Magnifier(19.dp)
+                            Text(stringResource(R.string.library),fontWeight=FontWeight.Medium)
+                        }
                     }
-                }
-                val settings=stringResource(R.string.settings)
-                Glass(Modifier.size(54.dp).clickable { ui.panel=Panel.Settings }.semantics { contentDescription=settings },27.dp) {
-                    Canvas(Modifier.align(Alignment.Center).size(22.dp)) {
-                        val w=size.width
-                        repeat(3) { i ->
-                            val y=w*(.17f+i*.33f)
-                            val x=w*if(i==1) .68f else .32f
-                            drawLine(Color.White,Offset(0f,y),Offset(x-w*.17f,y),w*.08f,StrokeCap.Round)
-                            drawLine(Color.White,Offset(x+w*.17f,y),Offset(w,y),w*.08f,StrokeCap.Round)
-                            drawCircle(Color.White,w*.105f,Offset(x,y),style=androidx.compose.ui.graphics.drawscope.Stroke(w*.075f))
+                    val settings=stringResource(R.string.settings)
+                    Glass(Modifier.size(54.dp).clickable { ui.panel=Panel.Settings }.semantics { contentDescription=settings },
+                        27.dp,dense=true,interactive=false,shadow=false,lightweight=true) {
+                        Canvas(Modifier.align(Alignment.Center).size(22.dp)) {
+                            val w=size.width
+                            repeat(3) { i ->
+                                val y=w*(.17f+i*.33f)
+                                val x=w*if(i==1) .68f else .32f
+                                drawLine(Color.White,Offset(0f,y),Offset(x-w*.17f,y),w*.08f,StrokeCap.Round)
+                                drawLine(Color.White,Offset(x+w*.17f,y),Offset(w,y),w*.08f,StrokeCap.Round)
+                                drawCircle(Color.White,w*.105f,Offset(x,y),style=androidx.compose.ui.graphics.drawscope.Stroke(w*.075f))
+                            }
                         }
                     }
                 }
@@ -157,15 +169,17 @@ fun Library() {
         Box(Modifier.fillMaxSize(),contentAlignment=Alignment.Center) {
             Box(Modifier.matchParentSize().background(Color.Black.copy(.38f))
                 .clickable(interactionSource=null,indication=null) { ui.category=null })
-            Glass(Modifier.padding(24.dp).fillMaxWidth().fillMaxHeight(.74f),dense=true) {
-                Column(Modifier.padding(14.dp)) {
+            Glass(Modifier.padding(24.dp).fillMaxWidth().fillMaxHeight(.74f).shieldTaps(),
+                dense=true,interactive=false,shadow=false,cacheBacking=true) {
+                Column(Modifier.padding(start=14.dp,end=14.dp,top=14.dp)) {
                     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
                         Text(category,Modifier.weight(1f).semantics { heading() },fontSize=20.sp,fontWeight=FontWeight.SemiBold)
                         TextButton(onClick={ ui.category=null },modifier=Modifier.focusRequester(done)) {
                             Text(stringResource(R.string.done))
                         }
                     }
-                    LazyColumn {
+                    LazyColumn(Modifier.weight(1f,fill=false).padding(bottom=14.dp)
+                        .clip(RoundedCornerShape(bottomStart=18.dp,bottomEnd=18.dp))) {
                         items(list,key={it.id}) { app -> ResultRow(app) }
                     }
                 }
@@ -199,7 +213,7 @@ private fun keyboardSpace(active:Boolean,shareReserved:Boolean=false):Dp {
 }
 
 @Composable
-fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
+fun SearchLayer(systemInset:Offset) {
     val ui=LocalSession.current
     val open=ui.panel==Panel.Search
     val reserved=keyboardSpace(open,shareReserved=true)
@@ -244,14 +258,9 @@ fun SearchLayer(systemInset:Offset,cacheResults:Boolean) {
             }.onPlaced { anchor.root=it },horizontalAlignment=Alignment.CenterHorizontally) {
             CompositionLocalProvider(LocalPlane provides anchor) {
                 Column(Modifier.widthIn(max=660.dp).fillMaxSize().padding(horizontal=16.dp)) {
-                    // The search bar has its own clipped, refractive glass. Reuse
-                    // it as a small layer while translating the sheet over Home.
-                    val bar=if(cacheResults) Modifier.graphicsLayer {
-                        compositingStrategy=CompositingStrategy.Offscreen
-                    } else Modifier
-                    Box(bar.fillMaxWidth()) { SearchField(open) }
+                    Box(Modifier.fillMaxWidth()) { SearchField(open) }
                     if(populated) Box(Modifier.graphicsLayer {
-                        compositingStrategy=if(cacheResults) CompositingStrategy.Offscreen else CompositingStrategy.Auto
+                        compositingStrategy=CompositingStrategy.ModulateAlpha
                         val p=ui.progress
                         alpha=((p-.22f)/.78f).coerceIn(0f,1f)
                     }) { Results(hideEmpty=LocalControls.current.hideBeforeTyping) }
@@ -335,8 +344,10 @@ private fun Results(hideEmpty:Boolean=false) {
             Text(stringResource(R.string.no_results),fontSize=22.sp,fontWeight=FontWeight.SemiBold)
             Text(stringResource(R.string.try_again),fontSize=14.sp,textAlign=TextAlign.Center)
         }
-    } else Glass(Modifier.fillMaxWidth().padding(bottom=10.dp),28.dp,true) {
-        LazyColumn(Modifier.fillMaxWidth(),state,contentPadding=PaddingValues(vertical=8.dp)) {
+    } else Glass(Modifier.fillMaxWidth().padding(bottom=10.dp).shieldTaps(),
+        28.dp,true,interactive=false,shadow=false,cacheBacking=true) {
+        LazyColumn(Modifier.fillMaxWidth().padding(vertical=8.dp).clip(RoundedCornerShape(20.dp)),
+            state,contentPadding=PaddingValues(vertical=2.dp)) {
             items(list,key={it.id}) { app ->
                 ResultRow(app)
             }

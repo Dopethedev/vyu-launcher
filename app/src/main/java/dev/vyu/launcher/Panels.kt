@@ -123,6 +123,7 @@ internal class FastStepAutoSize(
 private val TabAutoSize = FastStepAutoSize(8.sp, 14.sp)
 private val CardAutoSize = FastStepAutoSize(9.sp, 13.sp)
 private val ActionAutoSize = FastStepAutoSize(9.sp, 14.sp)
+private val PillAutoSize = FastStepAutoSize(10.sp, 14.sp, 0.5.sp)
 private val StyleAutoSize = FastStepAutoSize(9.sp, 12.sp)
 private val IconStyleLabels = listOf(R.string.default_style, R.string.dark, R.string.clear, R.string.tinted)
 private val CardShape = RoundedCornerShape(17.dp)
@@ -130,11 +131,11 @@ private val RainbowTones = List(7) { Color.hsv(it * 60f, .78f, 1f) }
 private val RainbowTonesRtl = RainbowTones.asReversed()
 
 @Composable
-fun Pill(id:Int,act:()->Unit) {
-    Box(Modifier.heightIn(min=48.dp).clickable { act() },contentAlignment=Alignment.Center) {
+fun Pill(id:Int,modifier:Modifier=Modifier,act:()->Unit) {
+    Box(modifier.heightIn(min=48.dp).clickable { act() },contentAlignment=Alignment.Center) {
         Glass(radius=24.dp,dense=true) {
-            Text(stringResource(id),Modifier.padding(horizontal=14.dp,vertical=9.dp),fontWeight=FontWeight.Medium,
-                fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(stringResource(id),Modifier.padding(horizontal=11.dp,vertical=9.dp),fontWeight=FontWeight.Medium,
+                autoSize=PillAutoSize,maxLines=1,overflow=TextOverflow.Ellipsis)
         }
     }
 }
@@ -226,7 +227,7 @@ private fun WarmCustomize(
 ) {
     val available by remember(ui) { derivedStateOf {
         !retained.value && ui.editing && ui.panel==Panel.None && ui.folder==null && ui.drag==null &&
-            ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress
+            ui.pager.currentPage<ui.pages && !ui.pager.isScrollInProgress && ui.cuePage<0
     } }
     val session=editSession.value
     val warm=remember(slots,session) { CustomizeWarmup() }
@@ -234,8 +235,8 @@ private fun WarmCustomize(
         if(visible.value || retained.value) warm.finish()
         if(!available || warm.finished) return@LaunchedEffect
         if(warm.pending==null) {
-            // Start just after the toolbar's first frame. Waiting until the end
-            // of the edit cue made quick taps pay for the entire sheet at once.
+            // Defer precomposition until after the edit cue settles so slices
+            // never contend with the wiggle animation.
             withFrameNanos { }
             if(visible.value || !available) return@LaunchedEffect
             val work=slots.createPausedPrecomposition(Panel.Customize,content)
@@ -292,9 +293,21 @@ private fun PanelContent(
     val focusGuard=if(closing || isHidden) Modifier.focusProperties {
         onEnter={ cancelFocusChange() }
     }.focusGroup() else Modifier
-    var anchor by remember { mutableStateOf(Offset.Zero) }
+    val viewport=LocalViewport.current
+    val density=LocalDensity.current
+    val layoutDirection=LocalLayoutDirection.current
+    val initialAnchor=if(viewport.width>0 && viewport.height>0) {
+        val left=systemBars.getLeft(density,layoutDirection)
+        val right=systemBars.getRight(density,layoutDirection)
+        val bottom=systemBars.getBottom(density)
+        Offset((viewport.width+left-right)/2f,(viewport.height-bottom).toFloat())
+    } else Offset.Zero
+    var anchor by remember(initialAnchor) { mutableStateOf(initialAnchor) }
     val placement=if(customize) Modifier.onGloballyPositioned {
-        if(hidden?.value!=true) anchor=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
+        if(hidden?.value!=true) {
+            val next=it.positionInRoot()+Offset(it.size.width/2f,it.size.height.toFloat())
+            if((next-anchor).getDistanceSquared()>1f) anchor=next
+        }
     } else Modifier
     val overlayGuard=if(isHidden) Modifier else Modifier.guardOverlay(panel to preview) {
         ui.panel==panel && ui.themePreview==preview
@@ -320,6 +333,7 @@ private fun PanelContent(
                 translationY=(if(hide) 1f else 1f-p+fold)*(size.height+bottom+Design.shadow.toPx())
                 if(hide || fold>=1f || p<=0f) alpha=0f
             } else {
+                compositingStrategy=CompositingStrategy.ModulateAlpha
                 alpha=p.coerceIn(0f,1f)
                 scaleX=1f-(1f-p)*.10f
                 scaleY=scaleX
@@ -330,9 +344,12 @@ private fun PanelContent(
             .heightIn(max=height*if(customize).65f else .94f)
             .then(if(customize) Modifier.onPlaced {
                 if(hidden?.value!=true && ui.panel==Panel.Customize && ui.sheetSize!=it.size) ui.sheetSize=it.size
-            } else Modifier),
+            } else Modifier).shieldTaps(),
             34.dp,true,
-            sheetAnchor=if(customize) ({ anchor }) else null) {
+            interactive=false,
+            sheetAnchor=if(customize) ({ anchor }) else null,
+            shadow=customize,
+            cacheBacking=true) {
             if (panel==Panel.Settings) SettingsPanel()
             else if (panel==Panel.Organize) OrganizePanel()
             else if (customize) Customize(hidden) else Column(
@@ -601,7 +618,7 @@ private fun Customize(hidden:State<Boolean>?) {
     }
     val accent=Preset.forWall(look.wall).accent
     val largeText=LocalDensity.current.fontScale > 1.25f
-    Column(Modifier.padding(horizontal=16.dp,vertical=8.dp)) {
+    Column(Modifier.padding(start=16.dp,end=16.dp,top=8.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 TextButton(onClick={
@@ -657,10 +674,14 @@ private fun Customize(hidden:State<Boolean>?) {
                 }
             }
         }
+        Spacer(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(.10f)))
         // Keep the scroll position in the standard placement layer. Stretch
         // overscroll rendered a screen-sized texture even at the two stops.
-        Column(Modifier.weight(1f,fill=false).verticalScroll(scrollState,overscrollEffect=null)
-            .padding(bottom=5.dp),
+        Column(Modifier.weight(1f,fill=false)
+            .padding(bottom=14.dp)
+            .clip(RoundedCornerShape(bottomStart=20.dp,bottomEnd=20.dp))
+            .verticalScroll(scrollState,overscrollEffect=null)
+            .padding(top=6.dp,bottom=10.dp),
             verticalArrangement=Arrangement.spacedBy(5.dp)) {
             ThemeStrip(look,saved.wall,isHidden) { preset,wallpaperOnly ->
                 pending?.cancel()

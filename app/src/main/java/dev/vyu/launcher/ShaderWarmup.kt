@@ -58,6 +58,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
     val renderer = HardwareRenderer()
     val argb = createBitmap(24, 24)
     var alpha: Bitmap? = null
+    val nodes = ArrayList<RenderNode>(7)
     try {
         val inter = runCatching { context.resources.getFont(R.font.inter) }.getOrNull() ?: Typeface.DEFAULT
         val weights = arrayOf(
@@ -80,7 +81,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
         val sheetBacking = RenderNode("warmup-sheet-backing").apply {
             setPosition(0, 0, 48, 48)
             setUseCompositingLayer(true, null)
-        }
+        }.also(nodes::add)
         sheetBacking.beginRecording().also { c ->
             try {
                 drawGlassBacking(c, 48f, 48f, 12f, lens)
@@ -96,7 +97,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
                 setRoundRect(0, 0, 48, 48, 12f)
                 this.alpha = 1f
             })
-        }
+        }.also(nodes::add)
         sheetNode.beginRecording().also { c ->
             try {
                 c.drawRenderNode(sheetBacking)
@@ -107,8 +108,8 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
         }
 
         // Exact Studio matte icon plate hierarchy (Himal/Echo rrect + Koi near-circle).
-        val plateNode = buildPlateNode("warmup-plate", 4, 4, 24, 6f, argb, alpha)
-        val discNode = buildPlateNode("warmup-disc", 32, 4, 24, 11.5f, argb, alpha)
+        val plateNode = buildPlateNode("warmup-plate", 4, 4, 24, 6f, argb, alpha).also(nodes::add)
+        val discNode = buildPlateNode("warmup-disc", 32, 4, 24, 11.5f, argb, alpha).also(nodes::add)
 
         // Elevated CircleShape pill shadow node (Slider thumb shadow).
         val thumbNode = RenderNode("warmup-thumb").apply {
@@ -119,7 +120,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
                 setRoundRect(0, 0, 20, 16, 8f)
                 this.alpha = 1f
             })
-        }
+        }.also(nodes::add)
         thumbNode.beginRecording().also { c ->
             try {
                 c.drawColor(Color.WHITE)
@@ -140,7 +141,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
             setUseCompositingLayer(false, null)
             setHasOverlappingRendering(false)
             setAlpha(0.5f)
-        }
+        }.also(nodes::add)
         fadeNode.beginRecording().also { c ->
             try {
                 val p = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
@@ -155,7 +156,7 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
             }
         }
 
-        val root = RenderNode("warmup").apply { setPosition(0, 0, 64, 64) }
+        val root = RenderNode("warmup").apply { setPosition(0, 0, 64, 64) }.also(nodes::add)
         val canvas = root.beginRecording()
         try {
             canvas.enableZ()
@@ -177,6 +178,9 @@ private fun warmHardwarePipelines(context: Context, lens: Lens?) {
         renderer.createRenderRequest().setWaitForPresent(true).syncAndDraw()
         reader.acquireLatestImage()?.close()
     } finally {
+        runCatching { renderer.setContentRoot(null) }
+        runCatching { renderer.setSurface(null) }
+        for (node in nodes.asReversed()) runCatching { node.discardDisplayList() }
         runCatching { renderer.destroy() }
         runCatching { reader.close() }
         argb.recycle()

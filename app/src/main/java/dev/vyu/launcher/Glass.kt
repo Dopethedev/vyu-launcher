@@ -79,9 +79,12 @@ half4 main(float2 xy) {
     float2 n=max(q,float2(0.0));
     float len=length(n);
     float depth=radius-len-min(max(q.x,q.y),0.0);
-    float2 normal=sign(p)*n/max(len,0.001);
     float band=min(radius*0.74, min(halfSize.x,halfSize.y)*0.45);
     band=clamp(band,1.0,46.0);
+    if (clarity<=0.01 && strength==0.0 && depth>=band) {
+        return half4(backdrop.eval(world*factor).rgb,1.0);
+    }
+    float2 normal=sign(p)*n/max(len,0.001);
     float edge=1.0-smoothstep(0.0,band,depth);
     float2 warped=world-normal*(edge*edge*band*zoom*1.25);
     half3 col=backdrop.eval(warped*factor).rgb;
@@ -183,14 +186,39 @@ class GlassPlane(val inset:Offset) {
 }
 val LocalPlane=staticCompositionLocalOf<GlassPlane?> { null }
 
+// Suspend on Final pass so Compose hit-testing stops at modal sheets without
+// stealing child clicks/scrolls or adding spurious Accessibility nodes.
+internal fun Modifier.shieldTaps(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent(PointerEventPass.Final)
+    }
+}
+
+private fun blendOver(fg: Color, fgAlpha: Float, bg: Color, bgAlpha: Float): Color {
+    val fa = (fg.alpha * fgAlpha).coerceIn(0f, 1f)
+    val ba = (bg.alpha * bgAlpha).coerceIn(0f, 1f)
+    val outA = fa + ba * (1f - fa)
+    if (outA <= 0f) return Color.Transparent
+    val inv = 1f / outA
+    val keep = ba * (1f - fa)
+    return Color(
+        red = (fg.red * fa + bg.red * keep) * inv,
+        green = (fg.green * fa + bg.green * keep) * inv,
+        blue = (fg.blue * fa + bg.blue * keep) * inv,
+        alpha = outA
+    )
+}
+
 val LocalViewport=staticCompositionLocalOf { IntSize.Zero }
 @Composable
 fun Glass(
     modifier:Modifier = Modifier, radius:Dp=Design.corner, dense:Boolean=false,
     transform:(()->Rect)?=null, radiusScale:(()->Float)?=null, interactive:Boolean=true, sheetAnchor:(()->Offset)?=null,
-    clipShape:Shape?=null, content:@Composable BoxScope.()->Unit
+    clipShape:Shape?=null, shadow:Boolean=true, lightweight:Boolean=false,
+    cacheBacking:Boolean=sheetAnchor!=null, content:@Composable BoxScope.()->Unit
 ) {
-    val cacheSurface=sheetAnchor!=null
+    val cacheSurface=cacheBacking
+    val hasSheetAnchor=sheetAnchor!=null
     val plane=LocalPlane.current
     val wallState=LocalWallState.current
     val viewport=LocalViewport.current
@@ -199,12 +227,13 @@ fun Glass(
     val opacityState=LocalGlassOpacityState.current
     val outline=remember(radius) { RoundedCornerShape(radius) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var touch by remember { mutableStateOf(Offset.Zero) }
-    var pressed by remember { mutableStateOf(false) }
-    val strength=animateFloatAsState(if(pressed) 1f else 0f, spring(.84f,410f),label="highlight")
+    val highlightEnabled=interactive && !cacheSurface && !lightweight
+    val touch=if(highlightEnabled) remember { mutableStateOf(Offset.Zero) } else null
+    val pressed=if(highlightEnabled) remember { mutableStateOf(false) } else null
+    val strength=if(pressed!=null) animateFloatAsState(if(pressed.value) 1f else 0f, spring(.84f,410f),label="highlight") else null
     val shaderFailed=remember { arrayOfNulls<Lens>(1) }
     val placed=when {
-        cacheSurface || transform!=null -> modifier
+        hasSheetAnchor || transform!=null -> modifier
         plane!=null -> modifier.onPlaced {
             if(!plane.frozen || origin==Offset.Zero) {
                 val parent=plane.root
@@ -213,46 +242,47 @@ fun Glass(
             }
         }
         else -> modifier.onGloballyPositioned {
-            origin=it.localToRoot(Offset.Zero)
+            val next=if(cacheSurface && viewport.width>0 && viewport.height>0) {
+                Offset((viewport.width-it.size.width)*.5f,(viewport.height-it.size.height)*.5f)
+            } else it.localToRoot(Offset.Zero)
+            if((next-origin).getDistanceSquared()>1f) origin=next
         }
     }
     val surface=placed
         .graphicsLayer {
-            shadowElevation=Design.shadow.toPx()
+            shadowElevation=if(shadow) Design.shadow.toPx() else 0f
             clip=true
-            shape=if(radiusScale==null) clipShape ?: outline else RoundedCornerShape(radius*radiusScale())
+            shape=clipShape ?: outline
         }
         // The node also shields empty areas of the sheet from outside taps.
-        .then(if (!interactive) Modifier else Modifier.pointerInput(plane,cacheSurface) {
-            if (!cacheSurface) awaitEachGesture {
+        .then(if (!interactive) Modifier else Modifier.pointerInput(touch,pressed) {
+            if (touch!=null && pressed!=null) awaitEachGesture {
                 val down=awaitFirstDown(false,PointerEventPass.Initial)
                 if(reducedState.value) return@awaitEachGesture
-                // Don't dirty the entire cached page to follow a swipe across
-                // one glass tile. Only the decorative glint waits for touch slop.
-                // Input continues immediately to the pager and click handlers.
-                if(plane!=null) {
-                    val moved=withTimeoutOrNull(85L) {
-                        do {
-                            val e=awaitPointerEvent(PointerEventPass.Initial)
-                            val p=e.changes.firstOrNull { it.id==down.id } ?: break
-                            if(!p.pressed ||
-                                (p.position-down.position).getDistance()>viewConfiguration.touchSlop) break
-                        } while(true)
-                        true
-                    }
-                    if(moved==true || reducedState.value) return@awaitEachGesture
+                // Wait past touch slop so dragging or scrolling over a glass
+                // tile or sheet never latches the decorative touch glint.
+                // Input continues immediately to the pager, scroll and click handlers.
+                val moved=withTimeoutOrNull(85L) {
+                    do {
+                        val e=awaitPointerEvent(PointerEventPass.Initial)
+                        val p=e.changes.firstOrNull { it.id==down.id } ?: break
+                        if(!p.pressed ||
+                            (p.position-down.position).getDistance()>viewConfiguration.touchSlop) break
+                    } while(true)
+                    true
                 }
-                touch=down.position
-                pressed=true
+                if(moved==true || reducedState.value) return@awaitEachGesture
+                touch.value=down.position
+                pressed.value=true
                 try {
                     do {
                         val e=awaitPointerEvent(PointerEventPass.Initial)
                         val p=e.changes.firstOrNull { it.id==down.id } ?: break
                         val point=p.position
-                        if(plane!=null && (point-down.position).getDistance()>viewConfiguration.touchSlop) break
-                        touch=point
+                        if((point-down.position).getDistance()>viewConfiguration.touchSlop) break
+                        touch.value=point
                     } while(p.pressed && !reducedState.value)
-                } finally { pressed=false }
+                } finally { pressed.value=false }
             }
         })
     val backing=Modifier.drawWithCache {
@@ -262,17 +292,15 @@ fun Glass(
             .57f to Color.White.copy(.12f),.87f to Color.White.copy(.48f),1f to Color.White.copy(.72f))
         val stroke=Stroke(Design.rim.dp.toPx()*2)
         var lastAccent=Color.Unspecified
-        var cachedTint:Brush?=null
+        var lastShadeColor=Color.Unspecified
+        var lastShadeAlpha=-1f
+        var lastTintAlpha=-1f
+        var cachedOverlay:Brush?=null
         onDrawBehind {
             val wall=wallState.value
             val palette=paletteState.value
             val opacity=opacityState.value
             val reduced=reducedState.value
-            val tint=if(palette.accent==lastAccent && cachedTint!=null) cachedTint!! else {
-                lastAccent=palette.accent
-                Brush.verticalGradient(0f to Color.White.copy(.22f),.18f to Color.White.copy(.085f),
-                    .65f to Color.White.copy(.035f),1f to palette.accent.copy(.155f)).also { cachedTint=it }
-            }
             val shade=when {
                 reduced -> .92f
                 palette==Preset.Koi && dense -> .84f+.10f*opacity
@@ -280,6 +308,22 @@ fun Glass(
                 palette==Preset.Koi -> .67f+.21f*opacity
                 wall?.bright==true -> .27f+.48f*opacity
                 else -> .025f+.56f*opacity
+            }
+            val tintAlpha=if(dense || reduced) .46f else .75f+opacity*.25f
+            val overlay=if(palette.accent==lastAccent && palette.shade==lastShadeColor &&
+                shade==lastShadeAlpha && tintAlpha==lastTintAlpha && cachedOverlay!=null) {
+                cachedOverlay!!
+            } else {
+                lastAccent=palette.accent
+                lastShadeColor=palette.shade
+                lastShadeAlpha=shade
+                lastTintAlpha=tintAlpha
+                Brush.verticalGradient(
+                    0f to blendOver(Color.White.copy(.22f),tintAlpha,palette.shade,shade),
+                    .18f to blendOver(Color.White.copy(.085f),tintAlpha,palette.shade,shade),
+                    .65f to blendOver(Color.White.copy(.035f),tintAlpha,palette.shade,shade),
+                    1f to blendOver(palette.accent.copy(.155f),tintAlpha,palette.shade,shade)
+                ).also { cachedOverlay=it }
             }
             val lens=wall?.lens
             val r=if(radiusScale==null) baseRadius else min(baseRadius*radiusScale(),maxR)
@@ -289,9 +333,9 @@ fun Glass(
             // once, independent of the animated translation.
             val start=if(sheetAnchor!=null) sheetAnchor()-Offset(size.width/2,size.height+10.dp.toPx())
                 else bounds?.topLeft ?: origin
-            val shaderOk=if(!reduced && Build.VERSION.SDK_INT>=33 && lens!=null && shaderFailed[0]!==lens) {
+            val shaderOk=if(!lightweight && !reduced && Build.VERSION.SDK_INT>=33 && lens!=null && shaderFailed[0]!==lens) {
                 try {
-                    lens.draw(this,start,zoom,r,touch,strength.value,if(dense)0f else 1f-opacity)
+                    lens.draw(this,start,zoom,r,touch?.value ?: Offset.Zero,strength?.value ?: 0f,if(dense)0f else 1f-opacity)
                     true
                 } catch (_:RuntimeException) { shaderFailed[0]=lens; false }
             } else false
@@ -299,8 +343,7 @@ fun Glass(
                 drawImage(wall.softBitmap,dstOffset=(-start/zoom).round(),dstSize=IntSize(
                     (viewport.width/zoom).toInt(),(viewport.height/zoom).toInt()))
             }
-            drawRect(palette.shade.copy(shade))
-            drawRect(tint,alpha=if(dense || reduced) .46f else .75f+opacity*.25f)
+            drawRect(overlay)
             drawRoundRect(rim,cornerRadius=CornerRadius(r),style=stroke,alpha=if(reduced).42f else 1f)
         }
     }
